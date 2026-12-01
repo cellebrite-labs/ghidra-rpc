@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `status` and `ping` report `busy`: the running command, elapsed time and
+  queued requests.
+
+### Fixed
+
+- `status` no longer blocks for 120 s behind a running command and then
+  reports `binaries: null`.
+
 ## [0.3.0] - 2026-11-02
 
 ### Added

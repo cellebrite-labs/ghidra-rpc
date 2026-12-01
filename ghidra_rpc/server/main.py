@@ -19,6 +19,7 @@ from typing import Any
 
 from ghidra_rpc.session import Session
 from ghidra_rpc import transport
+from ghidra_rpc.server import activity
 
 logger = logging.getLogger("ghidra-rpc.server")
 
@@ -99,6 +100,9 @@ def _handle_connection(
                     "project_gpr": str(session.project_gpr),
                     "mode":        session.mode,
                     "pid":         os.getpid(),
+                    # The command holding the handler lock, if any (ping
+                    # itself never takes it).
+                    "busy":        activity.snapshot(),
                 },
             }
         elif cmd == "stop":
@@ -109,8 +113,13 @@ def _handle_connection(
             return
         elif cmd in _HANDLERS:
             try:
+                activity.wait_start()
                 with _HANDLER_LOCK:
-                    result = _HANDLERS[cmd](ctx, args)
+                    activity.begin(cmd, args)
+                    try:
+                        result = _HANDLERS[cmd](ctx, args)
+                    finally:
+                        activity.end()
                 response = {"id": req_id, "ok": True, "result": result}
             except Exception as e:
                 error_type = type(e).__name__

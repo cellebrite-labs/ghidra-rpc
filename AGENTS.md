@@ -36,7 +36,8 @@ ghidra-rpc/
 │   │                       Daemon commands register via @_daemon_command(), which
 │   │                       adds BINARY + -p and sends the dict the function returns;
 │   │                       helpers _optional_args, _read_json_ops, _parse_int,
-│   │                       _parse_pairs
+│   │                       _parse_pairs.  status pings first and skips
+│   │                       list_binaries while a command is running
 │   ├── client.py         — Local transport client (send_request, auto-restart logic)
 │   ├── daemon.py         — Daemon lifecycle (start_blocking, start_background,
 │   │                       stop_daemon, is_running, default_start_timeout —
@@ -71,6 +72,8 @@ ghidra-rpc/
 │   └── server/           — Daemon internals (runs inside Ghidra's JVM via pyghidra)
 │       ├── __init__.py
 │       ├── main.py       — Socket server, request dispatch, handler registry
+│       ├── activity.py   — The running command + its progress (plain Python state);
+│       │                   ping reports it as `busy` without taking the handler lock
 │       ├── launcher.py   — Ghidra init (headless & GUI), macOS framework Python re-exec
 │       ├── _gui_launcher.py — GUI launcher (adapted from pyghidra-mcp)
 │       ├── context.py    — HeadlessContext, GuiContext, DecompilerPool, ProgramInfo,
@@ -153,7 +156,8 @@ ghidra-rpc/
 └── tests/
     ├── conftest.py              — `short_tmp_path` fixture (short /tmp-rooted dir for
     │                              AF_UNIX sockets; see gotcha 9)
-    ├── test_protocol.py         — Wire protocol tests (no Ghidra needed)
+    ├── test_protocol.py         — Wire protocol tests (no Ghidra needed), incl. ping's
+    │                              `busy` report while a handler holds the lock
     ├── test_client.py           — Client + session tests (no Ghidra needed)
     ├── test_session_registry.py — Registry, discover-instances, list-instances CLI
     ├── test_cli.py              — General CLI-parsing tests (no Ghidra needed): the
@@ -161,7 +165,7 @@ ghidra-rpc/
     │                              raised from command bodies), set-comment's
     │                              --comment option, list-bookmarks --category,
     │                              search-decompiled --address-min/max forwarding,
-    │                              disassemble --with-instructions
+    │                              disassemble --with-instructions, status while busy
     ├── test_search_decompiled.py — search_decompiled handler logic (regex matching,
     │                              class_filter, limit/max_functions truncation,
     │                              scanned_range/next_unscanned_address, address
@@ -213,7 +217,9 @@ User Terminal                      Background Process (same machine)
   loopback TCP on Windows; see `transport.py`)
 - **Request**: `{"id": "uuid", "cmd": "decompile", "args": {"binary": "...", "func": "..."}}`
 - **Response**: `{"id": "uuid", "ok": true, "result": {...}}` or `{"id": "uuid", "ok": false, "error": "...", "message": "..."}`
-- **Threading**: each client connection runs in its own thread; a global `_HANDLER_LOCK` in `main.py` serialises all command handler invocations to prevent Ghidra transaction conflicts
+- **Threading**: each client connection runs in its own thread; a global `_HANDLER_LOCK` in `main.py` serialises all command handler invocations to prevent Ghidra transaction conflicts.
+  `ping` and `stop` are answered without the lock; `ping` includes `busy` (the running
+  command and its progress, from `server/activity.py`) and must never call into Ghidra
 - **CLI-level errors are JSON too**: `cli.main()` calls `cli(standalone_mode=False)` and
   catches `click.ClickException` (bad options, unknown subcommands, invalid choices,
   missing required args) so they're reported as `{"ok": false, "error": ..., "message":

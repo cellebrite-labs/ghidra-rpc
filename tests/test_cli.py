@@ -372,3 +372,58 @@ class TestStopAllOverlaps:
         assert code == 0
         assert [e[0] for e in events] == ["stop", "stop", "wait", "wait"]
         assert json.loads(capsys.readouterr().out)["result"]["count"] == 2
+
+
+class TestStatusWhileBusy:
+    """status must not queue behind a long command (it used to block for
+    120 s on list_binaries during a big load, then report binaries: null)."""
+
+    def _status(self, tmp_path, monkeypatch, ping_results, list_binaries=None):
+        import ghidra_rpc.cli as cli_mod
+        import ghidra_rpc.client as client_mod
+
+        pings = iter(ping_results)
+        monkeypatch.setattr(cli_mod, "_ping", lambda sock: next(pings))
+        calls = []
+
+        def fake_send_request(sock, cmd, args=None, *, socket_timeout=None):
+            calls.append((cmd, socket_timeout))
+            if list_binaries is None:
+                raise TimeoutError("timed out")
+            return {"ok": True, "result": {"binaries": list_binaries}}
+
+        monkeypatch.setattr(client_mod, "send_request", fake_send_request)
+        result = CliRunner().invoke(cli, ["status", "-p", str(tmp_path / "p.gpr")])
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)["result"], calls
+
+    def test_busy_daemon_skips_list_binaries(self, tmp_path, monkeypatch):
+        busy = {"cmd": "load", "binary": "/x", "elapsed_s": 300.0, "waiting": 0,
+                "progress": {"stage": "analyzing"}}
+        result, calls = self._status(tmp_path, monkeypatch, [{"busy": busy}])
+        assert result["running"] is True
+        assert result["busy"] == busy
+        assert result["binaries"] is None
+        assert calls == []
+
+    def test_idle_daemon_lists_binaries_with_short_timeout(self, tmp_path, monkeypatch):
+        import ghidra_rpc.cli as cli_mod
+
+        result, calls = self._status(tmp_path, monkeypatch, [{"busy": None}],
+                                     list_binaries=[{"name": "a"}])
+        assert result["busy"] is None
+        assert result["binaries"] == [{"name": "a"}]
+        assert calls == [("list_binaries", cli_mod._STATUS_LIST_TIMEOUT)]
+
+    def test_command_starting_meanwhile_is_reported(self, tmp_path, monkeypatch):
+        busy = {"cmd": "analyze", "binary": "a", "elapsed_s": 1.0, "waiting": 1,
+                "progress": None}
+        result, _ = self._status(tmp_path, monkeypatch,
+                                 [{"busy": None}, {"busy": busy}])
+        assert result["binaries"] is None
+        assert result["busy"] == busy
+
+    def test_stopped_daemon(self, tmp_path, monkeypatch):
+        result, calls = self._status(tmp_path, monkeypatch, [None])
+        assert (result["running"], result["busy"], result["binaries"]) == (False, None, None)
+        assert calls == []

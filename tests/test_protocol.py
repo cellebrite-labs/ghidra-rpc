@@ -46,8 +46,8 @@ def _send_request(sock_path: Path, cmd: str, args: dict | None = None) -> dict:
     return json.loads(buf.decode().strip())
 
 
-class TestProtocol:
-    """Test the wire protocol without needing Ghidra."""
+class _ServerFixture:
+    """Runs a real server with a mock context for each test (no Ghidra)."""
 
     @pytest.fixture(autouse=True)
     def setup_server(self, short_tmp_path):
@@ -70,6 +70,21 @@ class TestProtocol:
             return {"echo": args}
 
         server_main.register_handler("echo", echo_handler)
+
+        # A handler that holds the handler lock until the test releases it,
+        # publishing progress the way analysis does.
+        from ghidra_rpc.server import activity
+        activity.reset()
+        self.slow_started = threading.Event()
+        self.slow_release = threading.Event()
+
+        def slow_handler(ctx, args):
+            activity.update_progress(stage="analyzing", functions=42)
+            self.slow_started.set()
+            self.slow_release.wait(5)
+            return {"done": True}
+
+        server_main.register_handler("slow", slow_handler)
 
         self.sock_path = short_tmp_path / "test.sock"
         from ghidra_rpc.session import Session
@@ -103,11 +118,16 @@ class TestProtocol:
         # acked the server has set its shutdown flag and no longer accepts
         # connections, so it's safe for the next test to clear _HANDLERS and
         # bind a fresh socket; we don't block joining the winding-down thread.
+        self.slow_release.set()
         try:
             if self.sock_path.exists():
                 _send_request(self.sock_path, "stop")
         except OSError:
             pass
+
+
+class TestProtocol(_ServerFixture):
+    """Test the wire protocol without needing Ghidra."""
 
     def test_ping(self):
         resp = _send_request(self.sock_path, "ping")
@@ -185,3 +205,66 @@ class TestProtocol:
         s.close()
         resp = json.loads(buf.decode().strip())
         assert resp["id"] == req_id
+
+
+class TestBusyReporting(_ServerFixture):
+    """``ping`` answers outside the handler lock and reports what holds it,
+    so a long command can be told apart from a hung daemon."""
+
+    def _start(self, cmd, args):
+        box = {}
+        t = threading.Thread(
+            target=lambda: box.setdefault("resp", _send_request(self.sock_path, cmd, args)),
+            daemon=True)
+        t.start()
+        return t, box
+
+    def test_idle_daemon_reports_not_busy(self):
+        assert _send_request(self.sock_path, "ping")["result"]["busy"] is None
+
+    def test_ping_reports_running_command_and_progress(self):
+        t, box = self._start("slow", {"binary": "big.so"})
+        assert self.slow_started.wait(5)
+
+        busy = _send_request(self.sock_path, "ping")["result"]["busy"]
+        assert busy["cmd"] == "slow"
+        assert busy["binary"] == "big.so"
+        assert busy["elapsed_s"] >= 0
+        assert busy["waiting"] == 0
+        assert busy["progress"] == {"stage": "analyzing", "functions": 42}
+
+        self.slow_release.set()
+        t.join(5)
+        assert box["resp"]["result"] == {"done": True}
+        assert _send_request(self.sock_path, "ping")["result"]["busy"] is None
+
+    def test_queued_requests_are_counted(self):
+        t1, _ = self._start("slow", {"path": "/tmp/big.so"})
+        assert self.slow_started.wait(5)
+        t2, box2 = self._start("echo", {"x": 1})
+
+        deadline = time.time() + 5
+        busy = None
+        while time.time() < deadline:
+            busy = _send_request(self.sock_path, "ping")["result"]["busy"]
+            if busy["waiting"] == 1:
+                break
+            time.sleep(0.02)
+        assert busy["cmd"] == "slow"
+        assert busy["binary"] == "/tmp/big.so"   # load passes "path", not "binary"
+        assert busy["waiting"] == 1
+
+        self.slow_release.set()
+        t1.join(5)
+        t2.join(5)
+        assert box2["resp"]["result"] == {"echo": {"x": 1}}
+
+    def test_failing_handler_clears_busy(self):
+        from ghidra_rpc.server import main as server_main
+
+        def boom(ctx, args):
+            raise ValueError("nope")
+
+        server_main.register_handler("boom", boom)
+        assert _send_request(self.sock_path, "boom")["ok"] is False
+        assert _send_request(self.sock_path, "ping")["result"]["busy"] is None

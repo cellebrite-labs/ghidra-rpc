@@ -77,11 +77,17 @@ Examples below omit the `cd <skill-dir> && uv run` prefix.
 | `ghidra-rpc list-project-programs --project <gpr>` | List all programs stored in the project repo (reads project folder, not CodeBrowser live state; returns `warning` if the active Ghidra project doesn't match) | `ghidra-rpc list-project-programs -p /tmp/re.gpr` |
 | `ghidra-rpc save [binary] --project <gpr>` | Save program(s) to disk (auto-save also runs after every write) | `ghidra-rpc save -p /tmp/re.gpr` |
 
-`status` output: `{running, socket, mode, mode_source, project, binaries}`. `binaries` is the
-loaded-binary list when the daemon is running, `null` when stopped (one-shot health check
-without a second `list-binaries` call). `mode_source` is `"running"` when the daemon is live,
-`"session"` when the mode is from the saved session only (daemon died without a clean
-`stop`), and `null` if no session exists (never started, or cleanly stopped).
+`status` output: `{running, socket, mode, mode_source, project, binaries, busy}`. `binaries` is the
+loaded-binary list when the daemon is running and idle, `null` when stopped or busy (one-shot
+health check without a second `list-binaries` call). `mode_source` is `"running"` when the
+daemon is live, `"session"` when the mode is from the saved session only (daemon died without
+a clean `stop`), and `null` if no session exists (never started, or cleanly stopped).
+
+`busy` is `null` when the daemon is idle, otherwise the command it is running:
+`{cmd, binary, elapsed_s, waiting, progress}`. The daemon runs one command at a time, so
+every other command queues behind a long one; `waiting` counts them. `status` answers
+immediately even while a long command runs, so use it to tell a slow command from a hung
+one.
 
 `list-instances` output: `{instances: [{running, socket, project, mode, pid}], count}`.
 

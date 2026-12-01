@@ -267,6 +267,9 @@ class TestConnectivity:
         assert isinstance(result["pid"], int) and result["pid"] > 0
         assert "project_gpr" in result
 
+    def test_idle_daemon_is_not_busy(self, daemon):
+        assert rpc(daemon["sock"], "ping")["result"]["busy"] is None
+
     def test_unknown_command_returns_error(self, daemon):
         from ghidra_rpc import transport
 

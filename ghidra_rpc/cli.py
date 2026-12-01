@@ -317,15 +317,39 @@ def restart(project: str | None, headless: bool | None, timeout: float | None,
         _json_error("RestartFailed", str(e))
 
 
+# How long status waits for list_binaries, which queues behind any running
+# command.  status checks for a busy daemon first, so this only covers a
+# command that starts in between.
+_STATUS_LIST_TIMEOUT = 10.0
+
+
+def _ping(sock: Path) -> dict | None:
+    """Return the daemon's ping result, or None if it isn't responding.
+
+    Never waits for a running command: the daemon answers ping outside its
+    handler lock.
+    """
+    from ghidra_rpc.client import send_request
+
+    if not sock.exists():
+        return None
+    try:
+        resp = send_request(sock, "ping", {}, socket_timeout=5.0)
+    except Exception:
+        return None
+    if not resp.get("ok"):
+        return None
+    return resp.get("result") or {}
+
+
 @cli.command()
 @click.option("--project", "-p", type=str, help="Path to .gpr project file")
 def status(project: str | None):
-    """Check daemon status."""
-    from ghidra_rpc.daemon import is_running
-
+    """Check daemon status (and what it is busy with, if anything)."""
     gpr = _resolve_project(project)
     sock = session_mod.socket_path_for_project(gpr)
-    running = is_running(sock)
+    ping = _ping(sock)
+    running = ping is not None
     session = session_mod.load(gpr)
 
     # mode_source clarifies whether the reported mode reflects a currently running
@@ -337,18 +361,24 @@ def status(project: str | None):
     else:
         mode_source = None
 
-    # When the daemon is live, fetch the list of loaded binaries in one extra
-    # round-trip so callers get a full health snapshot without needing a second
-    # list-binaries call.
+    # When the daemon is live and idle, fetch the list of loaded binaries in
+    # one extra round-trip so callers get a full health snapshot without a
+    # second list-binaries call.  list_binaries waits for the handler lock, so
+    # skip it while a command holds that lock (a long load would otherwise make
+    # status hang), and keep its timeout short in case one just started.
+    busy = ping.get("busy") if running else None
     binaries = None
-    if running:
+    if running and busy is None:
         try:
             from ghidra_rpc.client import send_request
-            resp = send_request(sock, "list_binaries", {})
+            resp = send_request(sock, "list_binaries", {},
+                                socket_timeout=_STATUS_LIST_TIMEOUT)
             if resp.get("ok"):
                 binaries = resp["result"].get("binaries", [])
         except Exception:
-            pass  # Don't let a list_binaries failure break the status command
+            # Don't let a list_binaries failure break the status command; if a
+            # command grabbed the lock meanwhile, report that instead.
+            busy = (_ping(sock) or {}).get("busy")
 
     _json_output({
         "ok": True,
@@ -358,7 +388,10 @@ def status(project: str | None):
             "mode":        session.mode if session else None,
             "mode_source": mode_source,
             "project":     str(gpr),
-            "binaries":    binaries,  # list when running, null when stopped
+            # list when running and idle; null when stopped or busy
+            "binaries":    binaries,
+            # {cmd, binary, elapsed_s, waiting, progress} while a command runs
+            "busy":        busy,
         },
     })
 
