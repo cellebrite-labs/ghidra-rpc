@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ghidra_rpc.server import activity
 from ghidra_rpc.session import Session
 
 logger = logging.getLogger("ghidra-rpc.context")
@@ -99,54 +100,172 @@ class DecompilerPool:
                     break
 
 
-def _run_analysis(flat_api, program, *, timeout: int | None = None) -> bool:
-    """Run analyzeAll(), optionally with a best-effort wall-clock timeout.
+# Seconds between samples of a running analysis (published to `ping`), and
+# between progress lines in the daemon log.
+_ANALYSIS_SAMPLE_INTERVAL = 5.0
+_ANALYSIS_LOG_INTERVAL = 30.0
+# After a timeout cancels analysis, how long to wait for the current analyzer
+# to notice before carrying on (and saving) anyway.
+_ANALYSIS_CANCEL_GRACE = 120.0
 
-    Returns True if analysis completed normally, False if it was interrupted by
-    the timeout.  The binary is still usable after a timeout — Ghidra will have
-    completed whatever analysers finished within the time budget.
+_task_fields: tuple | None = None
+
+
+def _active_analyzer(mgr) -> str | None:
+    """Name of the analyzer *mgr* is running right now, or None.
+
+    Read from AutoAnalysisManager's private ``activeTask.task`` (same layout
+    in Ghidra 12.0-12.2) because no public API exposes it.  Reading it from a
+    sampling thread costs nothing while analysis runs, unlike a TaskMonitor
+    implemented in Python, which analysis calls millions of times (measured
+    ~1.1 us per call, ~25% slower analysis).  Returns None if the layout ever
+    changes.
     """
-    import threading
+    global _task_fields
+    try:
+        if _task_fields is None:
+            active = mgr.getClass().getDeclaredField("activeTask")
+            active.setAccessible(True)
+            _task_fields = (active, None)
+        active, task_field = _task_fields
+        wrapper = active.get(mgr)
+        if wrapper is None:
+            return None
+        if task_field is None:
+            task_field = wrapper.getClass().getDeclaredField("task")
+            task_field.setAccessible(True)
+            _task_fields = (active, task_field)
+        task = task_field.get(wrapper)
+        return str(task.getName()) if task is not None else None
+    except Exception:  # noqa: BLE001 -- progress detail is best-effort
+        return None
 
-    if timeout is None:
-        flat_api.analyzeAll(program)
-        return True
 
-    finished_event = threading.Event()
+def _publish_analysis_progress(program, mgr, elapsed: float, *, log: bool) -> None:
+    """Publish a running analysis's state to ``ping`` (and the log if *log*)."""
+    try:
+        functions = int(program.getFunctionManager().getFunctionCount())
+        instructions = int(program.getListing().getNumInstructions())
+    except Exception:  # noqa: BLE001 -- a sample is best-effort
+        functions = instructions = None
+    analyzer = _active_analyzer(mgr) or ""
+    activity.update_progress(stage="analyzing", message=analyzer,
+                             functions=functions, instructions=instructions)
+    if log:
+        logger.info("Analyzing %s: %d s elapsed, %s, %s functions, %s instructions",
+                    program.getName(), elapsed, analyzer or "(between analyzers)",
+                    functions, instructions)
+
+
+def _run_analysis(program, *, timeout: int | None = None, restrict=None) -> bool:
+    """Run Ghidra auto-analysis on *program* and wait for it to finish.
+
+    *restrict* (an AddressSetView) re-analyzes only that range; None means
+    the whole program.  While it runs, the current analyzer and the
+    function/instruction counts are published to ``ping`` (see ``activity``)
+    and logged every ``_ANALYSIS_LOG_INTERVAL`` seconds.
+
+    *timeout* cancels analysis through its monitor after that many seconds;
+    whatever finished is kept.  Returns True if analysis completed, False if
+    the timeout stopped it.
+
+    Analyzers only write inside a transaction.  Right after import,
+    GhidraProject holds one open on the program, and in a GUI tool the
+    analysis runs as the tool's own background task; anywhere else (``analyze``
+    on a headless program the daemon owns) a transaction is opened here.
+    """
+    from ghidra.app.plugin.core.analysis import AutoAnalysisManager
+    from ghidra.program.flatapi import FlatProgramAPI
+    from ghidra.util.task import TaskMonitorAdapter
+
+    # A plain Java monitor: cancellable (volatile flag), and it keeps cancel
+    # listeners, which the decompiler-based analyzers register.
+    monitor = TaskMonitorAdapter(True)
+    mgr = AutoAnalysisManager.getAnalysisManager(program)
+    # False when a GUI tool runs the analysis as its own background task.
+    own_thread = mgr.getAnalysisTool() is None
+    own_transaction = own_thread and program.getCurrentTransactionInfo() is None
+    finished = threading.Event()
     exc_box: list[BaseException | None] = [None]
 
     def _worker():
+        tx = program.startTransaction("ghidra-rpc: auto-analysis") if own_transaction else None
         try:
-            flat_api.analyzeAll(program)
+            # FlatProgramAPI.analyzeAll(), with an optional restricted set.
+            mgr.initializeOptions()
+            mgr.reAnalyzeAll(restrict)
+            FlatProgramAPI(program, monitor).analyzeChanges(program)
         except BaseException as e:  # noqa: BLE001
             exc_box[0] = e
         finally:
-            finished_event.set()
+            if tx is not None:
+                program.endTransaction(tx, True)
+            finished.set()
 
-    t = threading.Thread(target=_worker, daemon=True, name="ghidra-analysis")
-    t.start()
-    completed = finished_event.wait(timeout=timeout)
-
-    if not completed:
-        # Best-effort cancellation via AutoAnalysisManager
-        try:
-            from ghidra.app.plugin.core.analysis import AutoAnalysisManager  # type: ignore
-            mgr = AutoAnalysisManager.getAnalysisManager(program)
-            for method in ("cancelCurrentAnalysis", "cancelQueuedTasks"):
-                fn = getattr(mgr, method, None)
-                if fn:
-                    fn()
-                    break
-        except Exception:  # noqa: BLE001
-            pass
-        logger.warning(
-            "Analysis timed out after %d s; proceeding with partial results.", timeout
-        )
-        return False
+    activity.update_progress(stage="analyzing")
+    threading.Thread(target=_worker, daemon=True, name="ghidra-analysis").start()
+    started = time.monotonic()
+    last_log = started
+    deadline = started + timeout if timeout is not None else None
+    timed_out = False
+    while True:
+        wait = _ANALYSIS_SAMPLE_INTERVAL
+        if deadline is not None:
+            wait = max(0.0, min(wait, deadline - time.monotonic()))
+        if finished.wait(wait):
+            break
+        now = time.monotonic()
+        log = now - last_log >= _ANALYSIS_LOG_INTERVAL
+        if log:
+            last_log = now
+        _publish_analysis_progress(program, mgr, now - started, log=log)
+        if deadline is not None and now >= deadline:
+            timed_out = True
+            logger.warning("Analysis timed out after %d s; cancelling it.", timeout)
+            stopped = _cancel_and_wait(monitor, finished, _ANALYSIS_CANCEL_GRACE)
+            if not stopped or not own_thread:
+                # In a GUI tool the analysis runs as the tool's background task;
+                # our monitor only ends the worker's waitForAnalysis(), so drop
+                # the tool's queued analysis tasks too.
+                try:
+                    mgr.cancelQueuedTasks()
+                except Exception:  # noqa: BLE001
+                    pass
+            if not stopped:
+                logger.warning("Analysis still running %d s after cancelling; "
+                               "proceeding with partial results.", _ANALYSIS_CANCEL_GRACE)
+            break
 
     if exc_box[0] is not None:
         raise exc_box[0]
-    return True
+    return not timed_out and not monitor.isCancelled()
+
+
+def _cancel_and_wait(monitor, finished: threading.Event, grace: float) -> bool:
+    """Cancel *monitor* and wait up to *grace* seconds for *finished*.
+
+    An analyzer can briefly disable cancelling (the monitor then ignores
+    ``cancel()``), so the cancel is repeated until it sticks.
+    """
+    deadline = time.monotonic() + grace
+    while True:
+        if not monitor.isCancelled():
+            monitor.cancel()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return finished.is_set()
+        if finished.wait(min(1.0, remaining)):
+            return True
+
+
+def _mark_analyzed(program) -> None:
+    """Set the program's "analyzed" flag (inside the caller's transaction)."""
+    from ghidra.program.util import GhidraProgramUtilities
+
+    if hasattr(GhidraProgramUtilities, "setAnalyzedFlag"):
+        GhidraProgramUtilities.setAnalyzedFlag(program, True)
+    elif hasattr(GhidraProgramUtilities, "markProgramAnalyzed"):
+        GhidraProgramUtilities.markProgramAnalyzed(program)
 
 
 def _setup_decompiler(program):
@@ -323,12 +442,10 @@ class HeadlessContext:
             analysis_complete = already_analyzed
             # If the caller wants analysis and the saved copy has none, run it now.
             if analyze and not already_analyzed:
-                analysis_complete = _run_analysis(flat_api, program, timeout=analysis_timeout)
+                analysis_complete = _run_analysis(program, timeout=analysis_timeout)
                 if analysis_complete:
-                    if hasattr(GhidraProgramUtilities, "setAnalyzedFlag"):
-                        GhidraProgramUtilities.setAnalyzedFlag(program, True)
-                    elif hasattr(GhidraProgramUtilities, "markProgramAnalyzed"):
-                        GhidraProgramUtilities.markProgramAnalyzed(program)
+                    _mark_analyzed(program)
+                activity.update_progress(stage="saving")
                 self.project.save(program)
 
             self._take_ownership(program)
@@ -349,6 +466,7 @@ class HeadlessContext:
                         analysis_complete, program_name, key)
             return key
 
+        activity.update_progress(stage="importing")
         imported_program = self.project.importProgram(path)
         if imported_program is None:
             raise RuntimeError(f"Failed to import binary: {path}")
@@ -364,15 +482,13 @@ class HeadlessContext:
 
         analysis_complete = False
         if analyze:
-            analysis_complete = _run_analysis(flat_api, program, timeout=analysis_timeout)
+            analysis_complete = _run_analysis(program, timeout=analysis_timeout)
             # Only mark as fully analyzed when analysis actually finished.
             # If it timed out, leave the flag unset so Ghidra knows it's partial.
             if analysis_complete:
-                if hasattr(GhidraProgramUtilities, "setAnalyzedFlag"):
-                    GhidraProgramUtilities.setAnalyzedFlag(program, True)
-                elif hasattr(GhidraProgramUtilities, "markProgramAnalyzed"):
-                    GhidraProgramUtilities.markProgramAnalyzed(program)
+                _mark_analyzed(program)
 
+        activity.update_progress(stage="saving")
         self.project.save(program)
         self._take_ownership(program)
 
@@ -394,6 +510,27 @@ class HeadlessContext:
         logger.info("Loaded%s: %s -> %s",
                     " (no analysis)" if not analyze else "", program_name, key)
         return key
+
+    def analyze_program(self, pi: ProgramInfo, *, timeout: int | None = None,
+                        restrict=None) -> bool:
+        """Run auto-analysis on an already loaded program and save it.
+
+        *restrict* limits it to an AddressSetView.  Returns True if analysis
+        completed, False if *timeout* stopped it.  Completing a whole-program
+        run marks the program analyzed.
+        """
+        completed = _run_analysis(pi.program, timeout=timeout, restrict=restrict)
+        if completed and restrict is None:
+            tx = pi.program.startTransaction("ghidra-rpc: mark analyzed")
+            try:
+                _mark_analyzed(pi.program)
+            finally:
+                pi.program.endTransaction(tx, True)
+            pi.analysis_complete = True
+        pi.decompiler_pool.invalidate_all()
+        activity.update_progress(stage="saving")
+        self.save_program(pi)
+        return completed
 
     def save_program(self, pi: ProgramInfo) -> None:
         """Save a program's changes to the project database on disk."""
@@ -746,6 +883,7 @@ class GuiContext:
                 return expected_key
 
         # Import
+        activity.update_progress(stage="importing")
         load_results = (
             ProgramLoader.builder()
             .source(File(str(path)))
@@ -780,11 +918,27 @@ class GuiContext:
             with self._programs_lock:
                 pi = self.programs.get(expected_key)
             if pi is not None:
-                completed = _run_analysis(pi.flat_api, pi.program, timeout=analysis_timeout)
+                completed = _run_analysis(pi.program, timeout=analysis_timeout)
                 with self._programs_lock:
                     self.programs[expected_key].analysis_complete = completed
 
         return expected_key
+
+    def analyze_program(self, pi: ProgramInfo, *, timeout: int | None = None,
+                        restrict=None) -> bool:
+        """Run auto-analysis on an already loaded program and save it.
+
+        Same contract as ``HeadlessContext.analyze_program``.  When the program
+        is open in a CodeBrowser, the tool runs the analysis as its own
+        background task (visible in Ghidra's progress bar); this waits for it.
+        """
+        completed = _run_analysis(pi.program, timeout=timeout, restrict=restrict)
+        if completed and restrict is None:
+            pi.analysis_complete = True
+        pi.decompiler_pool.invalidate_all()
+        activity.update_progress(stage="saving")
+        self.save_program(pi)
+        return completed
 
     def save_program(self, pi: ProgramInfo) -> None:
         """Save a program's changes to its project domain file on disk.

@@ -2763,16 +2763,18 @@ def rpc_error(sock: Path, cmd: str, args: dict | None = None,
     pytest.fail(f"Expected '{cmd}' to fail, but it returned: {resp}")
 
 
-def _load_copy(daemon, tmp_path_factory, name: str) -> dict:
-    """Load a copy of testapp named *name*; return its short name + function map."""
+def _load_copy(daemon, tmp_path_factory, name: str, *, analyze: bool = True) -> dict:
+    """Load a copy of testapp named *name*; return its short name, path and
+    function map."""
     import shutil
 
     path = tmp_path_factory.mktemp(name) / name
     shutil.copy(_TEST_BINARY, path)
-    short = rpc(daemon["sock"], "load", {"path": str(path), "analyze": True},
+    short = rpc(daemon["sock"], "load", {"path": str(path), "analyze": analyze},
                 timeout=_LOAD_TIMEOUT)["result"]["short_name"]
     funcs = rpc(daemon["sock"], "functions", {"binary": short})["result"]["functions"]
-    return {"name": short, "funcs": {f["name"]: f["address"] for f in funcs}}
+    return {"name": short, "path": str(path),
+            "funcs": {f["name"]: f["address"] for f in funcs}}
 
 
 @pytest.fixture(scope="module")
@@ -3573,3 +3575,66 @@ class TestGotoHeadless:
             "binary": daemon["short_name"], "target": daemon["main_name"],
         })
         assert "GUI mode" in str(exc)
+
+
+# ── analyze, and load without (complete) analysis ────────────────────────────
+#
+# Each fixture below is a separate copy loaded with --no-analyze, so the tests
+# don't depend on each other's writes.
+
+@pytest.fixture(scope="module")
+def raw_copy(daemon, tmp_path_factory):
+    """Unanalyzed copy only read from (and re-loaded)."""
+    return _load_copy(daemon, tmp_path_factory, "rawread_bin", analyze=False)
+
+
+class TestAnalyze:
+    def test_load_again_says_how_to_analyze(self, daemon, raw_copy):
+        result = rpc(daemon["sock"], "load", {"path": raw_copy["path"]},
+                     timeout=_LOAD_TIMEOUT)["result"]
+        assert result["already_loaded"] is True
+        assert result["analysis_complete"] is False
+        assert "analyze" in result["warning"]
+
+    def test_analysis_timeout_cancels_and_leaves_program_writable(
+            self, daemon, tmp_path_factory):
+        # testapp takes a few seconds to analyze, so a 1 s budget cancels it
+        # mid-run: through the monitor, inside the transaction analyze opens.
+        sock = daemon["sock"]
+        copy = _load_copy(daemon, tmp_path_factory, "rawtimeout_bin", analyze=False)
+        binary = copy["name"]
+
+        stopped = rpc(sock, "analyze", {"binary": binary, "analysis_timeout": 1},
+                      timeout=_LOAD_TIMEOUT)["result"]
+        if stopped["completed"]:
+            pytest.skip("analysis finished within 1 s; nothing to cancel")
+        assert stopped["analysis_complete"] is False
+        assert "--analysis-timeout" in stopped["warning"]
+        assert stopped["elapsed_s"] < 60
+
+        # The cancelled run's transaction was closed: a write still commits.
+        comment = rpc(sock, "set_comment", {
+            "binary": binary, "address": copy["funcs"]["main"], "comment": "after cancel",
+        })["result"]
+        assert comment["verified"] is True
+
+        finished = rpc(sock, "analyze", {"binary": binary}, timeout=_LOAD_TIMEOUT)["result"]
+        assert (finished["completed"], finished["analysis_complete"]) == (True, True)
+
+    def test_load_with_analysis_timeout_warns(self, daemon, tmp_path_factory):
+        import shutil
+
+        path = tmp_path_factory.mktemp("loadtimeout_bin") / "loadtimeout_bin"
+        shutil.copy(_TEST_BINARY, path)
+        result = rpc(daemon["sock"], "load", {"path": str(path), "analysis_timeout": 1},
+                     timeout=_LOAD_TIMEOUT)["result"]
+        if result["analysis_complete"]:
+            pytest.skip("analysis finished within 1 s; nothing to cancel")
+        assert "--analysis-timeout" in result["warning"]
+        assert "analyze" in result["warning"]
+
+    def test_analyze_rejects_range_outside_memory(self, daemon, raw_copy):
+        exc = rpc_error(daemon["sock"], "analyze", {
+            "binary": raw_copy["name"], "address_min": "0x00900000",
+            "address_max": "0x00900fff"})
+        assert "No memory" in str(exc)

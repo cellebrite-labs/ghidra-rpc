@@ -124,6 +124,10 @@ class TestDeriveSocketTimeout:
         # working and holding the handler lock.
         assert _derive_socket_timeout("load", args) is None
 
+    @pytest.mark.parametrize("args", [{"binary": "ls"}, {"binary": "ls", "analysis_timeout": 30}])
+    def test_analyze_waits_without_limit(self, args):
+        assert _derive_socket_timeout("analyze", args) is None
+
     @pytest.mark.parametrize("cmd", sorted(DOUBLE_DECOMPILE_COMMANDS))
     def test_double_decompile_commands_wait_for_both(self, cmd):
         assert _derive_socket_timeout(cmd, {"timeout": 100}) == 200 + _SOCKET_TIMEOUT_BUFFER

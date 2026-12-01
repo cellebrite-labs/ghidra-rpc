@@ -85,9 +85,11 @@ a clean `stop`), and `null` if no session exists (never started, or cleanly stop
 
 `busy` is `null` when the daemon is idle, otherwise the command it is running:
 `{cmd, binary, elapsed_s, waiting, progress}`. The daemon runs one command at a time, so
-every other command queues behind a long one; `waiting` counts them. `status` answers
-immediately even while a long command runs, so use it to tell a slow command from a hung
-one.
+every other command queues behind a long one; `waiting` counts them. During analysis
+`progress` is `{stage, message, functions, instructions}`: `stage` is `importing`,
+`analyzing` or `saving`, `message` the analyzer running now, and the counts grow as analysis
+finds code. `status` answers immediately even mid-analysis, so use it to tell a slow
+command from a hung one.
 
 `list-instances` output: `{instances: [{running, socket, project, mode, pid}], count}`.
 
@@ -96,18 +98,42 @@ one.
 | Command | Description | Example |
 |---------|-------------|---------|
 | `ghidra-rpc load <path> -p <gpr> [--no-analyze] [--analysis-timeout SECS]` | Import & analyze a binary | `ghidra-rpc load /usr/bin/target -p /tmp/re.gpr` |
+| `ghidra-rpc analyze <binary> [--analysis-timeout SECS] [--address-min ADDR] [--address-max ADDR]` | Run auto-analysis on an already loaded binary (whole program, or only the given range) | `ghidra-rpc analyze target --address-min 0x401000 --address-max 0x40ffff` |
 | `ghidra-rpc metadata <binary> -p <gpr>` | Binary metadata (arch, bits, format) | `ghidra-rpc metadata target -p /tmp/re.gpr` |
 
 `load` flags:
-- `--no-analyze` - skip auto-analysis entirely (fast; useful when you only need the
-  listing or plan to run analysis later via Ghidra GUI).
-- `--analysis-timeout SECS` - abort auto-analysis after the given wall-clock budget
-  (best-effort); the binary is saved with whatever analysis completed in time.
-  Either way the CLI waits for the whole load (import, analysis, save) to finish — on large
-  binaries, pass it or run `load` in the background so your shell doesn't block.
-  While a command runs longer than 30 s, the CLI prints a progress line to **stderr**
-  every 30 s (stdout stays pure JSON); `status` shows the running command in its `busy`
-  field without waiting for it.
+- `--no-analyze` - skip auto-analysis entirely (fast). Nothing is disassembled: functions
+  exist only as one-byte placeholders for the binary's symbols. Run `analyze` later.
+- `--analysis-timeout SECS` - stop auto-analysis after the given wall-clock budget; the
+  binary is saved with whatever analysis completed in time, and the result carries a
+  `warning`.
+
+`load` returns `{binary, short_name, analysis_complete}`, plus `already_loaded: true` when
+the binary was loaded before (load never re-runs analysis then; a `warning` says to use
+`analyze`).
+
+`analyze` returns `{binary, completed, analysis_complete, range, elapsed_s,
+functions_before, functions_after, instructions_before, instructions_after}`; `completed`
+is false when `--analysis-timeout` stopped it. It re-runs Ghidra's analyzers from the start
+(over the range, if given), so it also finishes an analysis that hit `--analysis-timeout`.
+
+**Large binaries: analysis time grows fast with size.** Measured on one machine: a 1 MB
+binary took ~30 s, a 4.4 MB one over 13 minutes, and a 76 MB one was still analyzing after
+150 s with ~65k functions found. The CLI waits for the whole `load`/`analyze` (import,
+analysis, save) and has no client-side timeout. Run it as a background job instead of
+guessing a huge timeout for your shell.
+While a command runs longer than 30 s, the CLI prints a progress line to **stderr** every
+30 s (stdout stays pure JSON), e.g.
+`[ghidra-rpc] load: still running after 4m30s - analyzing: Decompiler Switch Analysis, 23456 functions, 1201345 instructions`.
+Read the background job's output, or run `status` (its `busy` field), to check progress.
+A reply to `status` only proves the daemon process is alive (it answers even while
+analysis runs). Progress shows as a changing analyzer name or growing counts. Some
+analyzers run for minutes without changing either, so a long stretch with neither may be
+slow or stuck, and these tools can't tell which. Bound the run with `--analysis-timeout`
+and continue with `analyze` (on a range, if only part of the binary matters); to see what
+a stuck analysis is doing, `jcmd <pid> Thread.print` (`list-instances` shows the pid).
+Commands sent meanwhile wait for the load to finish; if one gives up first, its
+`TimeoutError` message names what the daemon is busy with.
 
 ### Listing
 
@@ -336,7 +362,7 @@ exit code — never a plain-text Click usage string. Scripted callers can always
 
 ## Write Operations & Persistence
 
-Write operations (rename-function, rename-symbol, create-label, create-function, delete-function, set-comment, batch-rename, batch-set-comment, set-signature, set-data-type, retype-variable, rename-variable, batch-edit-variable, set-calling-convention, set-thunk, set-flow-override, set-processor-context, create-struct, create-union, modify-struct, create-enum, modify-enum, set-equate, set-bookmark, remove-bookmark, clear-data-range, apply-data-type-range, write-bytes, assemble, tag-function, untag-function, create-namespace)
+Write operations (rename-function, rename-symbol, create-label, create-function, analyze, delete-function, set-comment, batch-rename, batch-set-comment, set-signature, set-data-type, retype-variable, rename-variable, batch-edit-variable, set-calling-convention, set-thunk, set-flow-override, set-processor-context, create-struct, create-union, modify-struct, create-enum, modify-enum, set-equate, set-bookmark, remove-bookmark, clear-data-range, apply-data-type-range, write-bytes, assemble, tag-function, untag-function, create-namespace)
 use Ghidra transactions internally. **Every write is automatically saved to the project
 database on disk** after the transaction commits, so changes survive daemon restarts and
 are visible when the project is reopened in the Ghidra GUI.
@@ -390,7 +416,8 @@ manifest/`.so` extraction — read `docs/flows/android-apk.md`.
    For automation / non-blocking start: `uv run ghidra-rpc start --project /path/to/project.gpr --headless --detach`
 2. Load binary: `uv run ghidra-rpc load /path/to/binary -p /path/to/project.gpr`
    Response includes `short_name` (usable alias in all subsequent commands).
-   (add `--no-analyze` to skip analysis, `--analysis-timeout SECS` to cap it)
+   (add `--no-analyze` to skip analysis, `--analysis-timeout SECS` to cap it; for a large
+   binary run it as a background job and check `status`, see Loading & Analysis)
 3. Get overview: `metadata`, `functions`, `imports`, `exports`
 4. Investigate: `decompile` interesting functions, `xrefs-to` to trace callers
 5. Annotate: `rename-function`, `set-comment` to document findings

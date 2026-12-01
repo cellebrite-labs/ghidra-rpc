@@ -41,7 +41,8 @@ ghidra-rpc/
 │   │                       stderr) and turns a socket timeout into a message naming
 │   │                       what the daemon is busy with; status pings first and
 │   │                       skips list_binaries while busy
-│   ├── client.py         — Local transport client (send_request, auto-restart logic)
+│   ├── client.py         — Local transport client (send_request, auto-restart logic;
+│   │                       UNBOUNDED_COMMANDS = load/analyze wait with no timeout)
 │   ├── daemon.py         — Daemon lifecycle (start_blocking, start_background,
 │   │                       stop_daemon, is_running, default_start_timeout —
 │   │                       180 s GUI / 60 s headless, shared by start, restart
@@ -80,7 +81,11 @@ ghidra-rpc/
 │       ├── launcher.py   — Ghidra init (headless & GUI), macOS framework Python re-exec
 │       ├── _gui_launcher.py — GUI launcher (adapted from pyghidra-mcp)
 │       ├── context.py    — HeadlessContext, GuiContext, DecompilerPool, ProgramInfo,
-│       │                   _run_analysis() (supports timeout + best-effort cancel),
+│       │                   _run_analysis() (worker thread + TaskMonitorAdapter;
+│       │                   samples analyzer name/counts into activity every 5 s;
+│       │                   timeout cancels via the monitor; opens its own
+│       │                   transaction when nothing else holds one),
+│       │                   analyze_program() on both contexts,
 │       │                   _fmt_address() / _parse_address() (0x-prefixed address
 │       │                   output and its inverse; _looks_like_address()),
 │       │                   _iter_functions_in_range() (shared
@@ -93,7 +98,9 @@ ghidra-rpc/
 │           │                     _resolve_address, _resolve_data_type,
 │           │                     _resolve_namespace, _comment_types (re-exported
 │           │                     from modifications/decompiler/xrefs)
-│           ├── analysis.py     — load (analyze=, analysis_timeout=), list_binaries,
+│           ├── analysis.py     — load (analyze=, analysis_timeout=; already_loaded +
+│           │                     warning hints), analyze (re-run analysis, optional
+│           │                     address range), list_binaries,
 │           │                     list_project_programs, save, functions (with
 │           │                     address_min/max range filter and with_body),
 │           │                     imports, exports, metadata, relocations,
@@ -169,7 +176,7 @@ ghidra-rpc/
     │                              --comment option, list-bookmarks --category,
     │                              search-decompiled --address-min/max forwarding,
     │                              disassemble --with-instructions, status while busy,
-    │                              heartbeat/timeout messages
+    │                              heartbeat/timeout messages, analyze args
     ├── test_search_decompiled.py — search_decompiled handler logic (regex matching,
     │                              class_filter, limit/max_functions truncation,
     │                              scanned_range/next_unscanned_address, address
@@ -467,6 +474,19 @@ uv run ghidra-rpc decompile ls main
     so calling it again with the same consumer leaks one that must be
     `release()`d separately. Open once and cache; see
     `GuiContext.refresh_programs` / `_own_programs`.
+
+16. **Analysis outside the initial load needs its own transaction** — analyzers only
+    write inside a transaction. GhidraProject's long-lived one covers the initial
+    load, but `_take_ownership` releases it, after which analysis "succeeds" and
+    creates nothing. `_run_analysis` opens one when no tool runs the analysis and none
+    is open.
+
+17. **Don't implement a `TaskMonitor` in Python for analysis** — analysis calls the
+    monitor ~230k times a second and a JPype proxy call costs ~1.1 us (up to ~25%
+    slower analysis). `GTaskMonitor` records messages but throws on
+    `addCancelledListener`, which the decompiler-based analyzers call. Use
+    `TaskMonitorAdapter(True)` and sample state from another thread (see
+    `context._active_analyzer`).
 
 > For more detail on all gotchas plus the Ghidra API reference and session/daemon
 > internals, read **`docs/internals.md`**.

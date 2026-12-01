@@ -116,10 +116,17 @@ command's own timeout option.
 that takes; only analysis can be capped (`--analysis-timeout`). In GUI mode it can also
 be stuck behind a Ghidra modal dialog that is waiting for a click.
 
-**Fix**: For large binaries pass `--analysis-timeout SECS`. In GUI mode, look for an open
-dialog in Ghidra; to confirm, run `jcmd <daemon-pid> Thread.print` and check what
-`AWT-EventQueue-0` is blocked on (`ghidra-rpc list-instances` shows the pid, even while
-`load` is still running).
+**Fix**: Check whether it is progressing: after 30 s `load` prints a progress line to
+stderr every 30 s, and `ghidra-rpc status` answers right away with a `busy` field
+(`progress.stage`, the analyzer running now, function and instruction counts); the daemon
+log has the same line every 30 s. A changing analyzer or growing counts mean progress.
+`status` answering at all only means the process is alive: some analyzers run for minutes
+without changing either, and a stuck one looks the same. Analysis time grows fast with
+size (measured: ~30 s for a 1 MB binary, over 13 minutes for 4.4 MB). To bound it, pass
+`--analysis-timeout SECS` and later run `analyze` (on a range, if only part of the binary
+matters). In GUI mode, look for an open dialog in Ghidra; to
+confirm, run `jcmd <daemon-pid> Thread.print` and check what `AWT-EventQueue-0` is blocked
+on (`ghidra-rpc list-instances` shows the pid, even while `load` is still running).
 
 ## "Binary not found" After Restart
 

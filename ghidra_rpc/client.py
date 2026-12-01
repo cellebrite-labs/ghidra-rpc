@@ -25,6 +25,10 @@ class DaemonError(Exception):
         self.full_response = full_response
 
 
+# Commands the client waits on without any socket timeout (see
+# ``_derive_socket_timeout``).
+UNBOUNDED_COMMANDS = frozenset({"load", "analyze"})
+
 # Default socket timeout when the request has no ``timeout`` arg.
 _DEFAULT_SOCKET_TIMEOUT: float = 120.0
 
@@ -40,8 +44,8 @@ def _derive_socket_timeout(cmd: str, args: dict | None) -> float | None:
     client never gives up while the daemon is still working (and holding the
     handler lock):
 
-    * ``load`` -> ``None`` (no limit): importing and saving a binary have no
-      server-side bound, and analysis runs to completion unless
+    * ``load`` and ``analyze`` -> ``None`` (no limit): importing and saving a
+      binary have no server-side bound, and analysis runs to completion unless
       ``analysis_timeout`` caps it, so no fixed wait is safe.
     * Commands that decompile twice (``timeouts.DOUBLE_DECOMPILE_COMMANDS``)
       -> ``2 * timeout + buffer``.
@@ -49,7 +53,7 @@ def _derive_socket_timeout(cmd: str, args: dict | None) -> float | None:
       _SOCKET_TIMEOUT_BUFFER``; else ``_DEFAULT_SOCKET_TIMEOUT`` (120 s).
     """
     args = args or {}
-    if cmd == "load":
+    if cmd in UNBOUNDED_COMMANDS:
         return None
     if cmd in DOUBLE_DECOMPILE_COMMANDS:
         timeout = float(args.get("timeout", DEFAULT_DECOMPILE_TIMEOUT))

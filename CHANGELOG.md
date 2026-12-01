@@ -4,9 +4,21 @@
 
 ### Added
 
-- `status` and `ping` report `busy`: the running command, elapsed time and
-  queued requests.
-- Commands running longer than 30 s print a progress line to stderr every 30 s.
+- `analyze <binary> [--analysis-timeout SECS] [--address-min/--address-max ADDR]`:
+  runs auto-analysis on an already loaded binary (after `load --no-analyze` or a
+  timed-out analysis), over the whole program or a range.
+- `status` and `ping` report `busy`: the running command, elapsed time, queued
+  requests and, during `load`/`analyze`, the stage, current analyzer and
+  function/instruction counts.
+- Commands running longer than 30 s print a progress line to stderr every 30 s;
+  the daemon log gets the same line during analysis.
+- `load` returns `already_loaded` for a binary that was loaded before, and a
+  `warning` when analysis is incomplete.
+
+### Changed
+
+- `--analysis-timeout` cancels analysis through its task monitor and waits for
+  the current analyzer to stop before saving.
 
 ### Fixed
 

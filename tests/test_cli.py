@@ -507,3 +507,30 @@ class TestProgressMessages:
         assert out["error"] == "TimeoutError"
         assert "busy with 'load'" in out["message"]
         assert "will still run" in out["message"]
+
+
+class TestAnalysisCommands:
+    """analyze forwards its options."""
+
+    def _invoke(self, tmp_path, monkeypatch, argv):
+        captured = {}
+
+        def fake_rpc_command(gpr, cmd, args, socket_timeout=None):
+            captured.update(cmd=cmd, args=args)
+
+        import ghidra_rpc.cli as cli_mod
+        monkeypatch.setattr(cli_mod, "_rpc_command", fake_rpc_command)
+        result = CliRunner().invoke(cli, [*argv, "--project", str(tmp_path / "t.gpr")])
+        assert result.exit_code == 0, result.output
+        return captured
+
+    def test_analyze_defaults(self, tmp_path, monkeypatch):
+        captured = self._invoke(tmp_path, monkeypatch, ["analyze", "bin"])
+        assert captured == {"cmd": "analyze", "args": {"binary": "bin"}}
+
+    def test_analyze_range_and_timeout(self, tmp_path, monkeypatch):
+        captured = self._invoke(tmp_path, monkeypatch, [
+            "analyze", "bin", "--analysis-timeout", "600",
+            "--address-min", "0x1000", "--address-max", "0x2000"])
+        assert captured["args"] == {"binary": "bin", "analysis_timeout": 600,
+                                    "address_min": "0x1000", "address_max": "0x2000"}

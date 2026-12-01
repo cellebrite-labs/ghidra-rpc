@@ -116,19 +116,43 @@ silently resolve to whichever auto-named function contains those digits.
 
 New handlers must emit addresses with `_fmt_address()`, never `str(addr)`.
 
-## Analysis Control (`load --no-analyze`, `--analysis-timeout`)
+## Analysis Control (`load`, `analyze`, `--analysis-timeout`)
 
-`_run_analysis(flat_api, program, *, timeout)` in `context.py`:
-- `timeout=None` → runs `flat_api.analyzeAll(program)` synchronously (blocks).
-- `timeout=N` → runs analysis in a daemon thread; after N seconds tries to cancel via
-  `AutoAnalysisManager.cancelCurrentAnalysis()` (best-effort). Returns `True` if
-  analysis finished normally, `False` if interrupted by timeout.
+`_run_analysis(program, *, timeout, restrict)` in `context.py` does what
+`FlatProgramAPI.analyzeAll` does (`initializeOptions`, `reAnalyzeAll(restrict)`,
+`analyzeChanges`) in a worker thread, with a `TaskMonitorAdapter(True)` as the monitor.
+The handler thread waits on it, and every 5 s publishes progress to
+`server/activity.py` (read by `ping` without the handler lock):
+- the analyzer running now, read by reflection from `AutoAnalysisManager`'s private
+  `activeTask.task` (same layout in 12.0-12.2; `None` if it ever changes);
+- `FunctionManager.getFunctionCount()` and `Listing.getNumInstructions()`.
 
-`HeadlessContext.load_binary` only calls `GhidraProgramUtilities.setAnalyzedFlag(True)`
-when `_run_analysis` returns `True`, so partial-analysis programs remain marked as
-unanalyzed in Ghidra's database.
+Every 30 s it also logs that line. `ping` must never call into Ghidra itself: it is the
+liveness check (5 s timeout), and a blocked ping would look like a dead daemon.
 
-The `load` RPC response always includes `"analysis_complete": bool`.
+Why not a monitor that records `setMessage()`: Ghidra's only public one (`GTaskMonitor`)
+throws on `addCancelledListener`, which `DecompInterface` and `ConcurrentQ` call (that
+would break the decompiler-based analyzers), and a monitor implemented in Python via
+JPype costs ~1.1 us per call. Analysis calls the monitor ~230k times a second
+(`checkCancelled`/`isCancelled`), so that is up to ~25% slower analysis.
+
+`timeout=N` cancels the monitor after N s (re-cancelling while an analyzer has
+cancelling disabled) and waits up to 120 s for the current analyzer to stop before
+carrying on; returns `False`. In a GUI tool the monitor only ends the wait in
+`analyzeChanges` (`waitForAnalysis`), so it also calls `cancelQueuedTasks()` to drop
+the tool's queued analysis tasks (the running one finishes on its own). Only a completed whole-program run sets Ghidra's analyzed
+flag, so partially analyzed programs stay marked unanalyzed.
+
+Analyzers write only inside a transaction. Right after import, GhidraProject holds one
+open (see `_take_ownership`); in a GUI tool, analysis runs as the tool's background task
+with its own transactions. `analyze` on a headless program the daemon already owns has
+neither, so `_run_analysis` opens one when `mgr.getAnalysisTool()` is null and no
+transaction is open. Without it every analyzer fails silently and no functions appear.
+
+`load` on an already loaded program returns it as is (`already_loaded: true`) and never
+analyzes; `analyze` is the way to (re-)run analysis. `load` and `analyze` are in
+`client.UNBOUNDED_COMMANDS`: the client waits without a socket timeout, and the CLI's
+heartbeat thread pings every 30 s to print progress to stderr.
 
 ## Known Implementation Gotchas
 

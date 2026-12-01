@@ -602,6 +602,24 @@ def load_binary(path: str, no_analyze: bool, analysis_timeout: int | None):
     )}
 
 
+@_daemon_command("analyze")
+@click.option("--analysis-timeout", "analysis_timeout", type=int, default=None,
+              metavar="SECS",
+              help="Stop auto-analysis after SECS seconds; what finished is kept.")
+@click.option("--address-min", "address_min", default="",
+              help="Only re-analyze from this address (default: program start).")
+@click.option("--address-max", "address_max", default="",
+              help="Only re-analyze up to this address (default: program end).")
+def analyze(analysis_timeout: int | None, address_min: str, address_max: str):
+    """Run Ghidra auto-analysis on an already loaded binary.
+
+    For a binary loaded with --no-analyze, or one whose analysis hit
+    --analysis-timeout.
+    """
+    return _optional_args(analysis_timeout=analysis_timeout,
+                          address_min=address_min, address_max=address_max)
+
+
 @_daemon_command("functions")
 @click.option("--limit", "-l", type=int, default=None, help="Max results (default: all)")
 @click.option("--offset", "-o", type=int, default=0, show_default=True, help="Offset for pagination")

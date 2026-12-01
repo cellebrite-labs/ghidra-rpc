@@ -17,17 +17,109 @@ def _handle_load(ctx, args: dict) -> dict:
     analysis_timeout = args.get("analysis_timeout")  # int | None
     if analysis_timeout is not None:
         analysis_timeout = int(analysis_timeout)
+    with ctx._programs_lock:
+        already_loaded = set(ctx.programs)
     key = ctx.load_binary(path, analyze=analyze, analysis_timeout=analysis_timeout)
     pi = ctx.get_program(key)
     # short_name is the original filename without the hash suffix — it works as
     # an alias in all subsequent commands because get_program() supports
     # substring matching (as long as only one binary with that stem is loaded).
     short_name = _Path(path).name
-    return {
+    result = {
         "binary":            key,
         "short_name":        short_name,
         "analysis_complete": pi.analysis_complete,
     }
+    if key in already_loaded:
+        result["already_loaded"] = True
+        if analyze and not pi.analysis_complete:
+            result["warning"] = (
+                f"{short_name} was already loaded without complete analysis, and "
+                f"load does not re-run it. Run `analyze {short_name}` to analyze it."
+            )
+    elif analyze and not pi.analysis_complete:
+        reason = " (stopped by --analysis-timeout)" if analysis_timeout is not None else ""
+        result["warning"] = (
+            f"Analysis did not complete{reason}; the results so far were saved. "
+            f"Run `analyze {short_name}` to analyze again, or `analyze "
+            f"{short_name} --address-min A --address-max B` for one region."
+        )
+    return result
+
+
+def _handle_analyze(ctx, args: dict) -> dict:
+    """Run auto-analysis on a binary that is already loaded.
+
+    Covers a binary loaded with ``--no-analyze``, and one whose analysis was
+    cut short by ``--analysis-timeout``.
+    Ghidra re-runs its analyzers over the whole program, or only over
+    ``[address_min, address_max]`` when either is given.
+
+    Args (in ``args`` dict):
+        binary           -- program name / key
+        analysis_timeout -- optional seconds; analysis is cancelled after it
+        address_min      -- optional start of the range to re-analyze
+        address_max      -- optional end (inclusive) of that range
+
+    Returns a dict with:
+        binary            -- program key
+        completed         -- whether this run finished (false: timed out)
+        analysis_complete -- whether the program counts as fully analyzed
+        range             -- {min, max} analyzed, or null for the whole program
+        elapsed_s         -- wall-clock seconds
+        functions_before/functions_after, instructions_before/instructions_after
+    """
+    import time as _time
+
+    from ghidra_rpc.server.context import _parse_address
+
+    binary = args.get("binary", "")
+    timeout = args.get("analysis_timeout")
+    timeout = int(timeout) if timeout is not None else None
+    address_min = args.get("address_min", "")
+    address_max = args.get("address_max", "")
+
+    pi = ctx.get_program(binary)
+    program = pi.program
+    restrict = None
+    if address_min or address_max:
+        from ghidra.program.model.address import AddressSet
+
+        memory = program.getMemory()
+        lo = _parse_address(program, address_min) if address_min else memory.getMinAddress()
+        hi = _parse_address(program, address_max) if address_max else memory.getMaxAddress()
+        if hi.compareTo(lo) < 0:
+            raise ValueError(f"address-max {_fmt_address(hi)} is below address-min {_fmt_address(lo)}")
+        # An empty set would mean "the whole program" to Ghidra.
+        restrict = AddressSet(lo, hi).intersect(memory)
+        if restrict.isEmpty():
+            raise ValueError(f"No memory between {_fmt_address(lo)} and {_fmt_address(hi)}")
+
+    fm, listing = program.getFunctionManager(), program.getListing()
+    functions_before = int(fm.getFunctionCount())
+    instructions_before = int(listing.getNumInstructions())
+    started = _time.monotonic()
+    completed = ctx.analyze_program(pi, timeout=timeout, restrict=restrict)
+
+    result = {
+        "binary":              pi.name,
+        "completed":           completed,
+        "analysis_complete":   pi.analysis_complete,
+        "range":               ({"min": _fmt_address(restrict.getMinAddress()),
+                                 "max": _fmt_address(restrict.getMaxAddress())}
+                                if restrict is not None else None),
+        "elapsed_s":           round(_time.monotonic() - started, 1),
+        "functions_before":    functions_before,
+        "functions_after":     int(fm.getFunctionCount()),
+        "instructions_before": instructions_before,
+        "instructions_after":  int(listing.getNumInstructions()),
+    }
+    if not completed:
+        result["warning"] = (
+            "Analysis was stopped by --analysis-timeout; the results so far were "
+            "saved. Run analyze again (it starts over) to finish."
+        )
+    return result
 
 
 def _handle_list_binaries(ctx, args: dict) -> dict:
@@ -240,6 +332,7 @@ def _handle_save(ctx, args: dict) -> dict:
 
 # Register all handlers
 register_handler("load", _handle_load)
+register_handler("analyze", _handle_analyze)
 register_handler("list_binaries", _handle_list_binaries)
 register_handler("list_project_programs", _handle_list_project_programs)
 register_handler("functions", _handle_list_functions)
