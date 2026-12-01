@@ -613,8 +613,8 @@ def load_binary(path: str, no_analyze: bool, analysis_timeout: int | None):
 def analyze(analysis_timeout: int | None, address_min: str, address_max: str):
     """Run Ghidra auto-analysis on an already loaded binary.
 
-    For a binary loaded with --no-analyze, or one whose analysis hit
-    --analysis-timeout.
+    For a binary loaded with --no-analyze, one whose analysis hit
+    --analysis-timeout, or code just added with define-code.
     """
     return _optional_args(analysis_timeout=analysis_timeout,
                           address_min=address_min, address_max=address_max)
@@ -628,7 +628,7 @@ def analyze(analysis_timeout: int | None, address_min: str, address_max: str):
 @click.option("--address-max", "address_max", default="",
               help="Only return functions at or below this address (hex).")
 @click.option("--with-body", "with_body", is_flag=True, default=False,
-              help="Include body_min, body_max, body_size for each function.")
+              help="Include body_min, body_max, body_size and has_code for each function.")
 def list_functions(limit: int | None, offset: int,
                    address_min: str, address_max: str, with_body: bool):
     """List functions in a binary.
@@ -842,8 +842,23 @@ def assemble(address: str, instructions: tuple):
 @click.option("--with-instructions", "with_instructions", is_flag=True, default=False,
               help="Also return the structured per-instruction array")
 def disassemble(address: str, count: int, with_instructions: bool):
-    """Disassemble instructions starting at ADDRESS."""
+    """List the instructions defined at ADDRESS (read-only; see define-code)."""
     return {"address": address, "count": count, "with_instructions": with_instructions}
+
+
+@_daemon_command("define-code")
+@click.argument("address")
+@click.option("--end", default="",
+              help="Inclusive end address: control flow is not followed past it.")
+def define_code(address: str, end: str):
+    """Disassemble undefined bytes at ADDRESS into instructions.
+
+    Follows control flow from ADDRESS, like Ghidra's Disassemble (D) action,
+    and recomputes the body of any function whose entry lands in the new code
+    (fixing one-byte placeholder functions).  Does not run auto-analysis; use
+    `analyze --address-min/--address-max` for that.
+    """
+    return {"address": address, **_optional_args(end=end)}
 
 
 @_daemon_command("set-data-type")

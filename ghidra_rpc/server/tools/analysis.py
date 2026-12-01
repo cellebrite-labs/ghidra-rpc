@@ -50,8 +50,8 @@ def _handle_load(ctx, args: dict) -> dict:
 def _handle_analyze(ctx, args: dict) -> dict:
     """Run auto-analysis on a binary that is already loaded.
 
-    Covers a binary loaded with ``--no-analyze``, and one whose analysis was
-    cut short by ``--analysis-timeout``.
+    Covers a binary loaded with ``--no-analyze``, one whose analysis was cut
+    short by ``--analysis-timeout``, and code added since (``define-code``).
     Ghidra re-runs its analyzers over the whole program, or only over
     ``[address_min, address_max]`` when either is given.
 
@@ -209,7 +209,7 @@ def _handle_list_functions(ctx, args: dict) -> dict:
     Extra args:
         address_min -- only return functions at or above this address
         address_max -- only return functions at or below this address
-        with_body   -- if true, include body_min, body_max, body_size per function
+        with_body   -- if true, include body_min, body_max, body_size, has_code per function
     """
     from ghidra_rpc.server.context import _iter_functions_in_range
 
@@ -225,6 +225,7 @@ def _handle_list_functions(ctx, args: dict) -> dict:
     address_min_str = args.get("address_min", "")
     address_max_str = args.get("address_max", "")
     with_body       = bool(args.get("with_body", False))
+    listing         = pi.program.getListing()
 
     functions = []
     for func in _iter_functions_in_range(pi.program, address_min_str, address_max_str):
@@ -242,6 +243,10 @@ def _handle_list_functions(ctx, args: dict) -> dict:
             item["body_min"]  = _fmt_address(body.getMinAddress())
             item["body_max"]  = _fmt_address(body.getMaxAddress())
             item["body_size"] = int(body.getNumAddresses())
+            # False for a function whose entry was never disassembled (a
+            # one-byte loader placeholder); body_size can't tell those from
+            # real one-byte functions such as a lone RET.
+            item["has_code"]  = func.isExternal() or listing.getInstructionAt(entry) is not None
 
         functions.append(item)
 

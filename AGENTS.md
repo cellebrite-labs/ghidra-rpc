@@ -97,7 +97,10 @@ ghidra-rpc/
 │           │                     _decompile / _decompile_high, _find_function,
 │           │                     _resolve_address, _resolve_data_type,
 │           │                     _resolve_namespace, _comment_types (re-exported
-│           │                     from modifications/decompiler/xrefs)
+│           │                     from modifications/decompiler/xrefs); undefined-code
+│           │                     helpers _no_code_warning, _define_code,
+│           │                     _fixup_function_bodies, _non_executable_block,
+│           │                     _disassembly_failure
 │           ├── analysis.py     — load (analyze=, analysis_timeout=; already_loaded +
 │           │                     warning hints), analyze (re-run analysis, optional
 │           │                     address range), list_binaries,
@@ -125,9 +128,12 @@ ghidra-rpc/
 │           │                     memory_map (list all memory segments/sections)
 │           ├── cpp.py          — list_vtable (walk a vtable, resolve slots to
 │           │                     methods; builds on read_pointers + xrefs)
-│           ├── disassembly.py  — disassemble (warning field when address skipped;
+│           ├── disassembly.py  — disassemble (read-only; warning when the address is
+│           │                     mid-instruction, error naming what is there otherwise;
 │           │                     listing by default, with_instructions flag adds
 │           │                     the structured per-instruction array),
+│           │                     define_code (DisassembleCommand following flow, then
+│           │                     fixes bodies of functions whose entry it reached),
 │           │                     assemble (SLEIGH assembler: text → bytes)
 │           ├── cfg.py          — basic_blocks (CFG from BasicBlockModel),
 │           │                     pcode (raw listing P-code or high SSA P-code)
@@ -146,7 +152,8 @@ ghidra-rpc/
 │           ├── processor_context.py — get_processor_context (read ISA register
 │           │                     values at an address), set_processor_context
 │           │                     (write ISA register over range — ARM TMode fix)
-│           └── modifications.py — create_label, create_function,
+│           └── modifications.py — create_label, create_function (disassembles an
+│                                  undefined entry first; refuses non-executable blocks),
 │                                  delete_function (remove function definition),
 │                                  rename_function (with --namespace), rename_symbol,
 │                                  set_comment, batch_rename (many renames, one tx),
@@ -176,7 +183,7 @@ ghidra-rpc/
     │                              --comment option, list-bookmarks --category,
     │                              search-decompiled --address-min/max forwarding,
     │                              disassemble --with-instructions, status while busy,
-    │                              heartbeat/timeout messages, analyze args
+    │                              heartbeat/timeout messages, analyze/define-code args
     ├── test_search_decompiled.py — search_decompiled handler logic (regex matching,
     │                              class_filter, limit/max_functions truncation,
     │                              scanned_range/next_unscanned_address, address
@@ -487,6 +494,14 @@ uv run ghidra-rpc decompile ls main
     `addCancelledListener`, which the decompiler-based analyzers call. Use
     `TaskMonitorAdapter(True)` and sample state from another thread (see
     `context._active_analyzer`).
+
+18. **Functions can exist with no code behind them** — loaders create a one-byte
+    placeholder function per function symbol, and only analysis disassembles behind
+    it (`load --no-analyze` leaves them all that way). The decompiler decodes raw
+    bytes, so `decompile` looks fine while every listing-based command (`disassemble`,
+    `xrefs-from`, `basic-blocks`, raw `pcode`) silently sees nothing. Any new
+    listing-based command should add `_no_code_warning()`. Don't detect them by
+    `body_size == 1`: real one-byte functions (`RET` stubs) are common.
 
 > For more detail on all gotchas plus the Ghidra API reference and session/daemon
 > internals, read **`docs/internals.md`**.

@@ -93,6 +93,135 @@ def _decompile_high(pi, func, timeout: int):
     return high_func
 
 
+# ── Code that was never disassembled ─────────────────────────────────────────
+#
+# A function can exist with no instructions behind it: loaders create a
+# one-byte placeholder function for every function symbol, which `load
+# --no-analyze` leaves as is, and `create-function` used to make one on bytes
+# that were never disassembled.  The decompiler decodes raw bytes itself, so
+# `decompile` still works, but every listing-based command (`disassemble`,
+# `xrefs-from`, `basic-blocks`, raw `pcode`) silently comes back empty.
+
+def _no_code_warning(pi, func) -> str | None:
+    """A warning for *func* if the listing has no instruction at its entry
+    point, else None (also None for external functions, which never have code)."""
+    if func.isExternal():
+        return None
+    entry = func.getEntryPoint()
+    if pi.program.getListing().getInstructionAt(entry) is not None:
+        return None
+    addr = _fmt_address(entry)
+    return (
+        f"No instructions are defined at {func.getName()}'s entry {addr}: the "
+        f"function exists but its bytes were never disassembled (e.g. loaded with "
+        f"--no-analyze, or analysis never reached it). Listing-based results "
+        f"(disassemble, xrefs-from, basic-blocks, raw pcode) are empty for it; "
+        f"decompile reads the raw bytes. Run `define-code {pi.name} {addr}` to "
+        f"disassemble it, or `analyze {pi.name}` to analyze the program."
+    )
+
+
+def _define_code(program, start, restrict=None) -> dict:
+    """Disassemble from *start*, following flow (Ghidra's "Disassemble"
+    action), inside the caller's transaction.
+
+    *restrict* (an AddressSetView, or None) keeps flow from leaving that set.
+    Auto-analysis of the new code is not scheduled; run ``analyze`` for that.
+    Returns ``{"set": new AddressSet, "instructions": count, "status": Ghidra's
+    status message or None, "bad_instructions": error bookmarks added}``.
+    """
+    from ghidra.app.cmd.disassemble import DisassembleCommand
+    from ghidra.program.model.listing import BookmarkType
+    from ghidra.util.task import TaskMonitor
+
+    listing = program.getListing()
+    bookmarks = program.getBookmarkManager()
+    instructions_before = listing.getNumInstructions()
+    errors_before = bookmarks.getBookmarkCount(BookmarkType.ERROR)
+
+    cmd = DisassembleCommand(start, restrict, True)
+    cmd.enableCodeAnalysis(False)
+    cmd.applyTo(program, TaskMonitor.DUMMY)
+
+    status = cmd.getStatusMsg()
+    return {
+        "set":              cmd.getDisassembledAddressSet(),
+        "instructions":     int(listing.getNumInstructions() - instructions_before),
+        "status":           str(status) if status else None,
+        "bad_instructions": int(bookmarks.getBookmarkCount(BookmarkType.ERROR) - errors_before),
+    }
+
+
+def _non_executable_block(program, addr):
+    """The memory block holding *addr* if it is not executable, else None.
+
+    Programs that mark no block executable (raw images often don't) count as
+    all-executable, so this returns None for them.
+    """
+    memory = program.getMemory()
+    block = memory.getBlock(addr)
+    if block is None or block.isExecute():
+        return None
+    if not any(b.isExecute() for b in memory.getBlocks()):
+        return None
+    return block
+
+
+def _disassembly_failure(program, addr, status: str | None) -> str:
+    """Explain why nothing could be disassembled at *addr*."""
+    from ghidra.program.model.listing import BookmarkType
+
+    listing = program.getListing()
+    shown = _fmt_address(addr)
+    data = listing.getDefinedDataContaining(addr)
+    if data is not None:
+        return (f"{shown} is defined data ({data.getDataType().getName()} at "
+                f"{_fmt_address(data.getAddress())}), not undefined bytes. If it is "
+                f"really code, clear it with `clear-data-range` first.")
+    block = program.getMemory().getBlock(addr)
+    if block is None:
+        return f"{shown} is not in any memory block (see `memory-map`)."
+    if not block.isInitialized():
+        return f"{shown} is in uninitialized block '{block.getName()}': there are no bytes to decode."
+    reasons = [str(b.getComment()) for b in program.getBookmarkManager().getBookmarks(addr)
+               if str(b.getTypeString()) == str(BookmarkType.ERROR) and b.getComment()]
+    detail = "; ".join(reasons) or status or "no instruction could be decoded"
+    return (f"Could not disassemble at {shown} ({detail}). The bytes may be data, or "
+            f"need another processor mode (on ARM, check `get-processor-context "
+            f"--register TMode` and fix it with `set-processor-context`).")
+
+
+def _fixup_function_bodies(program, new_code, start=None) -> list[dict]:
+    """Recompute the body of every function whose entry point is in *new_code*
+    (plus the one containing *start*) from control flow; return those whose
+    size changed, e.g. a one-byte placeholder that now spans its code."""
+    from ghidra.app.cmd.function import CreateFunctionCmd
+    from ghidra.util.task import TaskMonitor
+
+    fm = program.getFunctionManager()
+    funcs = {}
+    for func in fm.getFunctions(new_code, True):
+        funcs[str(func.getEntryPoint())] = func
+    if start is not None:
+        containing = fm.getFunctionContaining(start)
+        if containing is not None:
+            funcs.setdefault(str(containing.getEntryPoint()), containing)
+
+    updated = []
+    for func in funcs.values():
+        old_size = int(func.getBody().getNumAddresses())
+        CreateFunctionCmd.fixupFunctionBody(program, func, TaskMonitor.DUMMY)
+        size = int(func.getBody().getNumAddresses())
+        if size != old_size:
+            updated.append({
+                "name":     str(func.getName()),
+                "address":  _fmt_address(func.getEntryPoint()),
+                "old_size": old_size,
+                "size":     size,
+            })
+    return updated
+
+
 # ── Resolving user input ─────────────────────────────────────────────────────
 
 def _find_function(pi, name_or_address: str):

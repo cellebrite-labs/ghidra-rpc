@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ghidra_rpc.server.context import _fmt_address
 from ghidra_rpc.server.main import register_handler
-from ghidra_rpc.server.tools._common import _resolve_address
+from ghidra_rpc.server.tools._common import _no_code_warning, _resolve_address
 
 
 def _collect_xrefs_at(pi, addr, limit: int) -> list[dict]:
@@ -174,7 +174,9 @@ def _handle_xrefs_from(ctx, args: dict) -> dict:
                 })
             if len(xrefs) >= limit:
                 break
+        warning = _no_code_warning(pi, func)
     else:
+        warning = None
         # Single address lookup
         for ref in rm.getReferencesFrom(addr):
             if no_stack and _is_stack_ref(ref):
@@ -189,7 +191,10 @@ def _handle_xrefs_from(ctx, args: dict) -> dict:
                 "type": str(ref.getReferenceType()),
             })
 
-    return {"xrefs": xrefs, "count": len(xrefs)}
+    result = {"xrefs": xrefs, "count": len(xrefs)}
+    if warning:
+        result["warning"] = warning
+    return result
 
 
 register_handler("xrefs_to", _handle_xrefs_to)

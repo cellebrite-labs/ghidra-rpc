@@ -3638,3 +3638,150 @@ class TestAnalyze:
             "binary": raw_copy["name"], "address_min": "0x00900000",
             "address_max": "0x00900fff"})
         assert "No memory" in str(exc)
+
+
+# ── code that was never disassembled (load --no-analyze) ─────────────────────
+#
+# The ELF loader creates a one-byte placeholder function for every function
+# symbol; without analysis nothing behind them is disassembled.
+
+@pytest.fixture(scope="module")
+def raw_edit(daemon, tmp_path_factory):
+    """Unanalyzed copy for define-code / create-function writes."""
+    return _load_copy(daemon, tmp_path_factory, "rawedit_bin", analyze=False)
+
+
+@pytest.fixture(scope="module")
+def raw_analyze(daemon, tmp_path_factory):
+    """Unanalyzed copy for the analyze command."""
+    return _load_copy(daemon, tmp_path_factory, "rawanalyze_bin", analyze=False)
+
+
+class TestUndefinedCode:
+    def test_placeholder_functions_report_no_code(self, daemon, raw_copy):
+        main = _function_entry(daemon, raw_copy["name"], "main", with_body=True)
+        assert (main["body_size"], main["has_code"]) == (1, False)
+        analyzed = _function_entry(daemon, daemon["short_name"], "main", with_body=True)
+        assert analyzed["has_code"] is True
+
+    def test_decompile_still_works_but_warns(self, daemon, raw_copy):
+        result = rpc(daemon["sock"], "decompile",
+                     {"binary": raw_copy["name"], "func": "factorial"})["result"]
+        assert "factorial" in result["c_code"]
+        assert "define-code" in result["warning"]
+        clean = rpc(daemon["sock"], "decompile",
+                    {"binary": daemon["short_name"], "func": "factorial"})["result"]
+        assert "warning" not in clean
+
+    @pytest.mark.parametrize("cmd, args, empty_key", [
+        ("xrefs_from", {"target": "main"}, "count"),
+        ("basic_blocks", {"func": "main"}, "num_blocks"),
+        ("pcode", {"func": "main"}, "count"),
+    ])
+    def test_listing_commands_warn_instead_of_silently_empty(
+            self, daemon, raw_copy, cmd, args, empty_key):
+        result = rpc(daemon["sock"], cmd, {"binary": raw_copy["name"], **args})["result"]
+        assert result[empty_key] == 0
+        assert "never disassembled" in result["warning"]
+
+    def test_disassemble_undefined_bytes_suggests_define_code(self, daemon, raw_copy):
+        exc = rpc_error(daemon["sock"], "disassemble", {
+            "binary": raw_copy["name"], "address": raw_copy["funcs"]["main"]})
+        assert "undefined" in str(exc) and "define-code" in str(exc)
+        assert "data section" not in str(exc)
+
+    def test_disassemble_explains_data_and_unmapped_addresses(self, daemon):
+        string = rpc(daemon["sock"], "strings", {
+            "binary": daemon["short_name"], "query": "Hello", "limit": 1,
+        })["result"]["strings"][0]
+        exc = rpc_error(daemon["sock"], "disassemble", {
+            "binary": daemon["short_name"], "address": string["address"]})
+        assert "defined data" in str(exc)
+        exc = rpc_error(daemon["sock"], "disassemble", {
+            "binary": daemon["short_name"], "address": "0x00900000"})
+        assert "not in any memory block" in str(exc)
+
+    def test_create_function_on_placeholder_points_to_define_code(self, daemon, raw_copy):
+        exc = rpc_error(daemon["sock"], "create_function", {
+            "binary": raw_copy["name"], "address": raw_copy["funcs"]["main"]})
+        assert "define-code" in str(exc)
+
+    def test_define_code_turns_placeholder_into_function(self, daemon, raw_edit):
+        sock, binary, main = daemon["sock"], raw_edit["name"], raw_edit["funcs"]["main"]
+        result = rpc(sock, "define_code", {"binary": binary, "address": main})["result"]
+        assert result["instructions"] > 0 and result["already_code"] is False
+        updated = {f["name"]: f for f in result["functions_updated"]}
+        assert updated["main"]["old_size"] == 1 and updated["main"]["size"] > 1
+        # Flow into callees fixes their placeholders too.
+        assert "factorial" in updated
+
+        assert _function_entry(daemon, binary, "main", with_body=True)["has_code"] is True
+        xrefs = rpc(sock, "xrefs_from", {"binary": binary, "target": "main",
+                                         "limit": 200})["result"]
+        assert "warning" not in xrefs
+        assert any(x["to_function"] == "factorial" for x in xrefs["xrefs"])
+
+        again = rpc(sock, "define_code", {"binary": binary, "address": main})["result"]
+        assert (again["already_code"], again["instructions"]) == (True, 0)
+
+    def test_define_code_end_bounds_the_flow(self, daemon, raw_edit):
+        # _fini starts with a 4-byte instruction (sub rsp,0x8); ending the
+        # range on its last byte stops flow before the next one.
+        fini = raw_edit["funcs"]["_fini"]
+        end = _offset(fini, 3)
+        result = rpc(daemon["sock"], "define_code", {
+            "binary": raw_edit["name"], "address": fini, "end": end})["result"]
+        assert result["instructions"] == 1
+        assert result["ranges"] == [f"{fini}-{end}"]
+
+    def test_define_code_rejects_defined_data(self, daemon):
+        string = rpc(daemon["sock"], "strings", {
+            "binary": daemon["short_name"], "query": "Hello", "limit": 1,
+        })["result"]["strings"][0]
+        exc = rpc_error(daemon["sock"], "define_code", {
+            "binary": daemon["short_name"], "address": string["address"]})
+        assert "clear-data-range" in str(exc)
+
+    def test_create_function_disassembles_undefined_entry(self, daemon, raw_edit):
+        sock, binary = daemon["sock"], raw_edit["name"]
+        init = raw_edit["funcs"]["_init"]
+        rpc(sock, "delete_function", {"binary": binary, "target": init})
+        created = rpc(sock, "create_function", {"binary": binary, "address": init,
+                                                "name": "_init"})["result"]
+        assert created["disassembled"] > 0
+        assert created["size"] > 1
+        assert _function_entry(daemon, binary, "_init", with_body=True)["has_code"] is True
+
+    def test_create_function_refuses_non_executable_bytes(self, daemon, raw_edit):
+        rodata = _find_block(daemon, ".rodata", raw_edit["name"])
+        exc = rpc_error(daemon["sock"], "create_function", {
+            "binary": raw_edit["name"], "address": rodata["start"]})
+        assert "non-executable" in str(exc)
+        assert _function_entry(daemon, raw_edit["name"],
+                               f"FUN_{rodata['start'][2:]}") is None
+
+    def test_analyze_range_then_whole_program(self, daemon, raw_analyze):
+        sock, binary = daemon["sock"], raw_analyze["name"]
+        text = _find_block(daemon, ".text", binary)
+
+        ranged = rpc(sock, "analyze", {
+            "binary": binary, "address_min": text["start"], "address_max": text["end"],
+        }, timeout=_LOAD_TIMEOUT)["result"]
+        assert ranged["completed"] is True
+        assert ranged["range"] == {"min": text["start"], "max": text["end"]}
+        assert ranged["instructions_after"] > ranged["instructions_before"]
+        assert ranged["analysis_complete"] is False   # only part of the program
+
+        whole = rpc(sock, "analyze", {"binary": binary}, timeout=_LOAD_TIMEOUT)["result"]
+        assert (whole["completed"], whole["analysis_complete"], whole["range"]) == (
+            True, True, None)
+        funcs = rpc(sock, "functions", {"binary": binary, "with_body": True})["result"]
+        assert all(f["has_code"] for f in funcs["functions"])
+        # Analysis adds data references, which disassembly alone doesn't.
+        xrefs = rpc(sock, "xrefs_from", {"binary": binary, "target": "main",
+                                         "limit": 200})["result"]["xrefs"]
+        assert any(x["type"] in ("READ", "DATA", "PARAM") for x in xrefs)
+
+        reloaded = rpc(sock, "load", {"path": raw_analyze["path"]},
+                       timeout=_LOAD_TIMEOUT)["result"]
+        assert reloaded["already_loaded"] is True and "warning" not in reloaded

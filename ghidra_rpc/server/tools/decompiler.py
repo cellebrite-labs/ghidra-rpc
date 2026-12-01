@@ -6,7 +6,11 @@ import re
 
 from ghidra_rpc.server.context import _fmt_address
 from ghidra_rpc.server.main import register_handler
-from ghidra_rpc.server.tools._common import _decompile, _find_function  # _find_function is re-exported
+from ghidra_rpc.server.tools._common import (  # _find_function is re-exported
+    _decompile,
+    _find_function,
+    _no_code_warning,
+)
 from ghidra_rpc.timeouts import DEFAULT_DECOMPILE_TIMEOUT
 
 
@@ -21,27 +25,30 @@ def _handle_decompile(ctx, args: dict) -> dict:
 
     pi = ctx.get_program(binary)
     func = _find_function(pi, func_name)
+    warning = _no_code_warning(pi, func)
 
     result = _decompile(pi, func, timeout)
 
     error_msg = result.getErrorMessage()
     if error_msg and error_msg.strip():
-        return {
+        out = {
             "name": str(func.getName()),
             "address": _fmt_address(func.getEntryPoint()),
             "c_code": None,
             "error": error_msg,
         }
-
-    decompiled = result.getDecompiledFunction()
-    c_code = str(decompiled.getC()) if decompiled else ""
-
-    return {
-        "name": str(func.getName()),
-        "address": _fmt_address(func.getEntryPoint()),
-        "signature": str(decompiled.getSignature()) if decompiled else str(func.getSignature()),
-        "c_code": c_code,
-    }
+    else:
+        decompiled = result.getDecompiledFunction()
+        out = {
+            "name": str(func.getName()),
+            "address": _fmt_address(func.getEntryPoint()),
+            "signature": (str(decompiled.getSignature()) if decompiled
+                          else str(func.getSignature())),
+            "c_code": str(decompiled.getC()) if decompiled else "",
+        }
+    if warning:
+        out["warning"] = warning
+    return out
 
 
 def _handle_search_decompiled(ctx, args: dict) -> dict:

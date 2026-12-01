@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from ghidra_rpc.server.context import _fmt_address
 from ghidra_rpc.server.main import register_handler
-from ghidra_rpc.server.tools._common import _decompile_high, _find_function
+from ghidra_rpc.server.tools._common import _decompile_high, _find_function, _no_code_warning
 from ghidra_rpc.timeouts import DEFAULT_DECOMPILE_TIMEOUT
 
 
@@ -113,13 +113,17 @@ def _handle_basic_blocks(ctx, args: dict) -> dict:
         if len(blocks) >= limit:
             break
 
-    return {
+    result = {
         "name":       str(func.getName()),
         "address":    _fmt_address(func.getEntryPoint()),
         "blocks":     blocks,
         "num_blocks": len(blocks),
         "edges":      total_edges,
     }
+    warning = _no_code_warning(pi, func)
+    if warning:
+        result["warning"] = warning
+    return result
 
 
 def _handle_pcode(ctx, args: dict) -> dict:
@@ -225,7 +229,7 @@ def _get_raw_pcode(pi, func, limit: int) -> dict:
         if truncated:
             break
 
-    return {
+    result = {
         "name":      str(func.getName()),
         "address":   _fmt_address(func.getEntryPoint()),
         "mode":      "raw",
@@ -233,6 +237,10 @@ def _get_raw_pcode(pi, func, limit: int) -> dict:
         "count":     len(ops),
         "truncated": truncated,
     }
+    warning = _no_code_warning(pi, func)
+    if warning:
+        result["warning"] = warning + " (`pcode --high` works from the raw bytes.)"
+    return result
 
 
 def _get_high_pcode(pi, func, timeout: int, limit: int) -> dict:

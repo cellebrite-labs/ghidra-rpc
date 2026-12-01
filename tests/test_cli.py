@@ -510,7 +510,7 @@ class TestProgressMessages:
 
 
 class TestAnalysisCommands:
-    """analyze forwards its options."""
+    """analyze and define-code forward their options."""
 
     def _invoke(self, tmp_path, monkeypatch, argv):
         captured = {}
@@ -534,3 +534,11 @@ class TestAnalysisCommands:
             "--address-min", "0x1000", "--address-max", "0x2000"])
         assert captured["args"] == {"binary": "bin", "analysis_timeout": 600,
                                     "address_min": "0x1000", "address_max": "0x2000"}
+
+    def test_define_code(self, tmp_path, monkeypatch):
+        captured = self._invoke(tmp_path, monkeypatch,
+                                ["define-code", "bin", "0x1000", "--end", "0x10ff"])
+        assert captured == {"cmd": "define_code",
+                            "args": {"binary": "bin", "address": "0x1000", "end": "0x10ff"}}
+        captured = self._invoke(tmp_path, monkeypatch, ["define-code", "bin", "0x1000"])
+        assert captured["args"] == {"binary": "bin", "address": "0x1000"}

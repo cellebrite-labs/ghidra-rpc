@@ -103,7 +103,8 @@ command from a hung one.
 
 `load` flags:
 - `--no-analyze` - skip auto-analysis entirely (fast). Nothing is disassembled: functions
-  exist only as one-byte placeholders for the binary's symbols. Run `analyze` later.
+  exist only as one-byte placeholders for the binary's symbols (see "Functions with no
+  code" below). Run `analyze` later, or `define-code` on the parts you need.
 - `--analysis-timeout SECS` - stop auto-analysis after the given wall-clock budget; the
   binary is saved with whatever analysis completed in time, and the result carries a
   `warning`.
@@ -139,7 +140,7 @@ Commands sent meanwhile wait for the load to finish; if one gives up first, its
 
 | Command | Description | Output shape |
 |---------|-------------|--------------|
-| `ghidra-rpc functions <binary> [--offset N] [--limit N] [--address-min ADDR] [--address-max ADDR] [--with-body]` | List functions (paginated); `--address-min/max` for server-side range filter; `--with-body` adds body range fields | `{functions: [{name, address, signature[, body_min, body_max, body_size]}], count, total, offset}` |
+| `ghidra-rpc functions <binary> [--offset N] [--limit N] [--address-min ADDR] [--address-max ADDR] [--with-body]` | List functions (paginated); `--address-min/max` for server-side range filter; `--with-body` adds body range fields and `has_code` (false for a function whose entry was never disassembled) | `{functions: [{name, address, signature[, body_min, body_max, body_size, has_code]}], count, total, offset}` |
 | `ghidra-rpc imports <binary>` | List imports | `{imports: [{name, address, library}], count}` |
 | `ghidra-rpc exports <binary>` | List exports | `{exports: [{name, address}], count}` |
 | `ghidra-rpc relocations <binary> [--address ADDR] [--limit N]` | List relocation table entries | `{relocations: [{address, type, symbol, bytes, status}], count, total}` |
@@ -219,14 +220,15 @@ which binary it came from.
 | `ghidra-rpc read-bytes <binary> <address> <length>` | Read raw bytes; LENGTH accepts decimal or `0x` hex | `{address, length, hex, hexdump}` |
 | `ghidra-rpc read-pointers <binary> <address> <count> [--pointer-size N]` | Read COUNT pointers and resolve each to its symbol (vtables, import/jump tables, RTTI arrays) | `{address, count, pointer_size, endian, pointers:[{index, offset, slot_address, value, target_address, target_name, target_kind}]}` |
 | `ghidra-rpc list-vtable <binary> <address> [--count N] [--pointer-size N]` | Dump a C++ vtable's slots as resolved methods; ADDRESS may be a symbol name. Without `--count`, stops at the next vftable symbol / first non-function pointer (see `stopped_reason`) | `{vtable_address, symbol, count, pointer_size, stopped_reason, slots:[{index, offset, slot_address, target_address, target_name, target_kind}]}` |
-| `ghidra-rpc disassemble <binary> <address> [--count N] [--with-instructions]` | Disassemble N instructions (default 20); returns `listing` text, which already carries address/bytes/mnemonic/operands/comment — pass `--with-instructions` only when you need the machine-parseable array (~4× the output); `warning` field if start address had no instruction | `{address, count, listing[, instructions][, warning]}` |
+| `ghidra-rpc disassemble <binary> <address> [--count N] [--with-instructions]` | List N instructions already defined in the listing (default 20; read-only); returns `listing` text, which already carries address/bytes/mnemonic/operands/comment — pass `--with-instructions` only when you need the machine-parseable array (~4× the output). An address inside an instruction starts at the next one (`warning` field); undefined bytes, data or unmapped addresses are an error saying which, and what to run | `{address, count, listing[, instructions][, warning]}` |
+| `ghidra-rpc define-code <binary> <address> [--end ADDR]` | Disassemble undefined bytes, following control flow (Ghidra's Disassemble / D key); `--end` stops flow past ADDR. Recomputes the body of every function whose entry lands in the new code, fixing one-byte placeholders. Does not run analysis (use `analyze --address-min/--address-max`) | `{address, end, instructions, ranges, range_count, functions_updated:[{name, address, old_size, size}], bad_instructions, already_code[, warning]}` |
 | `ghidra-rpc assemble <binary> <address> <instr> [<instr> ...]` | Assemble instruction text at address (Ghidra SLEIGH assembler) | `{address, bytes_written, hex, instructions:[{address,bytes,mnemonic,operands,length}]}` |
 
 ### Modifications
 
 | Command | Description | Output shape |
 |---------|-------------|--------------|
-| `ghidra-rpc create-function <binary> <address> [--name NAME]` | Create a function at an address (auto-detects body from flow) | `{name, address, size, body}` |
+| `ghidra-rpc create-function <binary> <address> [--name NAME]` | Create a function at an address (auto-detects body from flow). Undefined bytes at the address are disassembled first (`disassembled` counts the instructions); bytes that don't decode, or sit in a non-executable block, are an error | `{name, address, size, body, disassembled}` |
 | `ghidra-rpc delete-function <binary> <target>` | Remove a function definition (bytes unchanged; address reverts to undefined) | `{address, name, deleted}` |
 | `ghidra-rpc rename-function <binary> <target> <new_name> [--namespace NS]` | Rename function; `--namespace` moves it into a namespace | `{address, old_name, new_name, verified[, old_namespace, new_namespace]}` |
 | `ghidra-rpc rename-symbol <binary> <address> <new_name> [--create]` | Rename symbol; `--create` makes a new label if none exists | `{address, old_name, new_name, created, verified}` |
@@ -362,7 +364,7 @@ exit code — never a plain-text Click usage string. Scripted callers can always
 
 ## Write Operations & Persistence
 
-Write operations (rename-function, rename-symbol, create-label, create-function, analyze, delete-function, set-comment, batch-rename, batch-set-comment, set-signature, set-data-type, retype-variable, rename-variable, batch-edit-variable, set-calling-convention, set-thunk, set-flow-override, set-processor-context, create-struct, create-union, modify-struct, create-enum, modify-enum, set-equate, set-bookmark, remove-bookmark, clear-data-range, apply-data-type-range, write-bytes, assemble, tag-function, untag-function, create-namespace)
+Write operations (rename-function, rename-symbol, create-label, create-function, define-code, analyze, delete-function, set-comment, batch-rename, batch-set-comment, set-signature, set-data-type, retype-variable, rename-variable, batch-edit-variable, set-calling-convention, set-thunk, set-flow-override, set-processor-context, create-struct, create-union, modify-struct, create-enum, modify-enum, set-equate, set-bookmark, remove-bookmark, clear-data-range, apply-data-type-range, write-bytes, assemble, tag-function, untag-function, create-namespace)
 use Ghidra transactions internally. **Every write is automatically saved to the project
 database on disk** after the transaction commits, so changes survive daemon restarts and
 are visible when the project is reopened in the Ghidra GUI.
@@ -542,10 +544,28 @@ flow, making it useful for tracing arguments even without valid decompilation.
 Fix the root cause with `set-processor-context` (see below).
 
 **`disassemble` starts from the wrong address**:
-If `disassemble` is called at an address with no instruction (e.g. an address
-that is mid-instruction or undefined), the response includes a `warning`
-field explaining that disassembly started from the next available instruction.
-Check for `warning` in the JSON response when the listing looks wrong.
+If `disassemble` is called in the middle of an instruction, the listing starts at
+the next instruction and the response includes a `warning` field naming the
+instruction the address falls in. Any other address without an instruction is an
+error saying what is there (undefined bytes, defined data, no memory).
+
+**Functions with no code (one-byte placeholders)**:
+Loaders create a function for every function symbol, but only analysis disassembles
+the code behind it. After `load --no-analyze` (or where analysis never reached some
+code), such a function has a one-byte body and no instructions. `decompile` still
+works (the decompiler decodes raw bytes) and adds a `warning`; `disassemble` errors;
+`xrefs-from`, `basic-blocks` and raw `pcode` return nothing plus a `warning`.
+`functions --with-body` marks them `has_code: false` (`body_size` alone can't tell them
+from a real one-byte function such as a lone `RET`). Fix one function with
+`define-code` (it also disassembles everything reachable from it); fix everything with
+`analyze`:
+```bash
+ghidra-rpc define-code binary 0x00101462          # disassemble main + its callees
+ghidra-rpc analyze binary --address-min 0x00101000 --address-max 0x00101fff   # references, new functions
+ghidra-rpc analyze binary                         # or the whole program
+```
+Do not reach for an external disassembler for bytes that are merely undefined:
+`define-code` puts them in the listing, where renames, comments and xrefs keep working.
 
 **ARM Thumb mis-classification — `set-processor-context` is the fix**:
 When ARM auto-analysis classifies Thumb code as data, the listing disassembler
@@ -562,10 +582,14 @@ ghidra-rpc clear-data-range binary 0x03288100 0x032883ff
 # 3. Set Thumb mode for the range
 ghidra-rpc set-processor-context binary 0x03288100 TMode 1 --end 0x032883ff
 
-# 4. Verify disassembly now shows Thumb-2 instructions
+# 4. Re-disassemble from the entry point (flow stays inside the range)
+ghidra-rpc define-code binary 0x03288100 --end 0x032883ff
+
+# 5. Verify the listing now shows Thumb-2 instructions
 ghidra-rpc disassemble binary 0x03288100 --count 20
 
-# 5. Re-create the function
+# 6. Create the function, if none exists there (define-code already fixed
+#    the body of a function whose entry it disassembled)
 ghidra-rpc create-function binary 0x03288100
 ```
 If `create-function` fails because a bad stub still exists at the address,

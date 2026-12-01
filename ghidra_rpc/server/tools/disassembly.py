@@ -54,33 +54,20 @@ def _handle_disassemble(ctx, args: dict) -> dict:
     addr    = _parse_address(pi.program, address_str)
     listing = pi.program.getListing()
 
-    # Start at the instruction at addr; fall back to the next one if addr is
-    # mid-instruction or points to data.  Track whether we actually started
-    # at the requested address so we can warn the caller.
+    # Start at the instruction at addr.  If addr is mid-instruction, start
+    # from the next one and warn the caller.  Anything else (undefined bytes,
+    # data, no memory) is an error: skipping ahead to whatever code comes next
+    # would show unrelated instructions.
     instr        = listing.getInstructionAt(addr)
     actual_start = None  # set when we fall back to a different address
     if instr is None:
-        instr = listing.getInstructionAfter(addr)
-        if instr is not None:
-            fallback_addr = _fmt_address(instr.getAddress())
-            if fallback_addr != _fmt_address(addr):
-                actual_start = fallback_addr
-    if instr is None:
-        # Give a more helpful message when the address is in a data section.
-        data = listing.getDataAt(addr)
-        if data is None:
-            data = listing.getDataContaining(addr)
-        if data is not None:
-            dt_name = str(data.getDataType().getName())
-            raise ValueError(
-                f"Address {address_str} is in a data section "
-                f"(type: {dt_name}), not executable code. "
-                f"Use 'read-bytes' to inspect raw bytes at this address."
-            )
-        raise ValueError(
-            f"No instruction found at or after {address_str}. "
-            f"The address may be in an unmapped region or a data section."
-        )
+        containing = listing.getInstructionContaining(addr)
+        if containing is None:
+            raise ValueError(_no_instruction_message(pi, addr, address_str))
+        instr = containing.getNext()
+        if instr is None:
+            raise ValueError(f"No instruction follows {address_str}.")
+        actual_start = _fmt_address(instr.getAddress())
 
     try:
         from ghidra.program.model.listing import CommentType
@@ -142,10 +129,129 @@ def _handle_disassemble(ctx, args: dict) -> dict:
         result["instructions"] = instructions
     if actual_start:
         result["warning"] = (
-            f"No instruction at {address_str}; disassembly started from the "
-            f"next available instruction at {actual_start}."
+            f"{address_str} is inside the instruction at "
+            f"{_fmt_address(containing.getAddress())}; disassembly started from "
+            f"the next instruction at {actual_start}."
         )
     return result
+
+
+def _no_instruction_message(pi, addr, address_str: str) -> str:
+    """Say what is at *addr* instead of an instruction, and what to do."""
+    program = pi.program
+    block = program.getMemory().getBlock(addr)
+    if block is None:
+        return (f"Address {address_str} is not in any memory block; use "
+                f"'memory-map' to list the mapped ranges.")
+    listing = program.getListing()
+    data = listing.getDefinedDataContaining(addr)
+    if data is not None:
+        return (f"Address {address_str} is defined data "
+                f"({data.getDataType().getName()} at {_fmt_address(data.getAddress())}), "
+                f"not code. Use 'read-bytes' to inspect it; if it is really code, "
+                f"'clear-data-range' it and then 'define-code'.")
+    block_name = str(block.getName())
+    if not block.isInitialized():
+        return (f"Address {address_str} is in uninitialized block '{block_name}'; "
+                f"there are no bytes there.")
+    next_instr = listing.getInstructionAfter(addr)
+    following = (f" The next defined instruction is at {_fmt_address(next_instr.getAddress())}."
+                 if next_instr is not None else " No instruction is defined after it.")
+    kind = "executable" if block.isExecute() else "non-executable"
+    return (f"No instruction at {address_str}: the bytes in {kind} block "
+            f"'{block_name}' are undefined (never disassembled).{following} "
+            f"If they are code, run 'define-code {pi.name} {address_str}' to "
+            f"disassemble them; 'read-bytes' shows the raw bytes.")
+
+
+def _handle_define_code(ctx, args: dict) -> dict:
+    """Disassemble undefined bytes into instructions (Ghidra's "Disassemble").
+
+    Starts at ``address`` and follows control flow, like pressing D in the
+    Ghidra GUI.  With ``end``, flow never leaves ``[address, end]`` (bytes in
+    that range that no flow reaches, such as literal pools, stay undefined).
+    Functions whose entry point lands in the new code (and the function
+    containing ``address``) get their bodies recomputed, which turns a
+    one-byte placeholder function into a real one.  Auto-analysis is not run;
+    ``analyze`` with an address range does that.
+
+    Args (in ``args`` dict):
+        binary  -- program name / key
+        address -- where to start disassembling
+        end     -- optional inclusive end address bounding the flow
+
+    Returns a dict with:
+        address           -- start address
+        end               -- the bound, or null
+        instructions      -- number of instructions created
+        ranges            -- disassembled address ranges ("min-max"), at most 50
+        range_count       -- total number of disassembled ranges
+        functions_updated -- [{name, address, old_size, size}] bodies that changed
+        bad_instructions  -- decode errors hit while following flow (Ghidra
+                             marks each with an "Error" bookmark)
+        already_code      -- true when ``address`` was already an instruction
+        warning           -- present when ``address`` is in a non-executable
+                             block or flow hit undecodable bytes
+    """
+    from ghidra_rpc.server.context import _parse_address
+    from ghidra_rpc.server.tools._common import (
+        _commit, _define_code, _disassembly_failure, _fixup_function_bodies,
+        _non_executable_block, ghidra_transaction,
+    )
+
+    binary      = args.get("binary", "")
+    address_str = args.get("address", "")
+    end_str     = args.get("end", "")
+    if not address_str:
+        raise ValueError("Missing required argument: address")
+
+    pi = ctx.get_program(binary)
+    program = pi.program
+    addr = _parse_address(program, address_str)
+    end = _parse_address(program, end_str) if end_str else None
+    if end is not None and end.compareTo(addr) < 0:
+        raise ValueError(f"end {end_str} is before address {address_str}")
+
+    result = {"address": _fmt_address(addr), "end": _fmt_address(end) if end else None}
+    if program.getListing().getInstructionAt(addr) is not None:
+        return {**result, "instructions": 0, "ranges": [], "range_count": 0,
+                "functions_updated": [], "bad_instructions": 0, "already_code": True}
+
+    def do_define():
+        from ghidra.program.model.address import AddressSet
+
+        restrict = AddressSet(addr, end) if end is not None else None
+        with ghidra_transaction(program, f"ghidra-rpc: define code @ {addr}"):
+            done = _define_code(program, addr, restrict)
+            if done["set"].isEmpty():
+                raise ValueError(_disassembly_failure(program, addr, done["status"]))
+            updated = _fixup_function_bodies(program, done["set"], addr)
+        ranges = [f"{_fmt_address(r.getMinAddress())}-{_fmt_address(r.getMaxAddress())}"
+                  for r in done["set"].getAddressRanges()]
+        out = {
+            **result,
+            "instructions":      done["instructions"],
+            "ranges":            ranges[:50],
+            "range_count":       len(ranges),
+            "functions_updated": updated,
+            "bad_instructions":  done["bad_instructions"],
+            "already_code":      False,
+        }
+        warnings = []
+        block = _non_executable_block(program, addr)
+        if block is not None:
+            warnings.append(f"{_fmt_address(addr)} is in non-executable block "
+                            f"'{block.getName()}'; check this really is code (undo "
+                            f"with clear-data-range).")
+        if done["bad_instructions"]:
+            warnings.append(f"Flow ran into {done['bad_instructions']} undecodable "
+                            f"location(s), marked with Error bookmarks "
+                            f"(list-bookmarks --type Error).")
+        if warnings:
+            out["warning"] = " ".join(warnings)
+        return out
+
+    return _commit(ctx, pi, do_define)
 
 
 def _format_listing(instructions: list) -> str:
@@ -188,6 +294,7 @@ def _format_listing(instructions: list) -> str:
 
 
 register_handler("disassemble", _handle_disassemble)
+register_handler("define_code", _handle_define_code)
 
 
 def _handle_assemble(ctx, args: dict) -> dict:

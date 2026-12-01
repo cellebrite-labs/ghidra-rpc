@@ -154,6 +154,27 @@ analyzes; `analyze` is the way to (re-)run analysis. `load` and `analyze` are in
 `client.UNBOUNDED_COMMANDS`: the client waits without a socket timeout, and the CLI's
 heartbeat thread pings every 30 s to print progress to stderr.
 
+## Code That Was Never Disassembled
+
+Loaders create a one-byte placeholder function for each function symbol (ELF:
+`ElfProgramBuilder` → `createOneByteFunction`); analysis disassembles behind them.
+After `--no-analyze`, or where analysis never reached, the function has no
+instructions. The decompiler decodes raw bytes, so `decompile` works; every
+listing-based command sees nothing. `_no_code_warning()` (`tools/_common.py`) adds a
+`warning` to `decompile`, `xrefs-from`, `basic-blocks` and raw `pcode`; `functions
+--with-body` reports `has_code`. `body_size == 1` is not a usable test: a timed-out
+analysis of a 76 MB Go binary had 1,455 one-byte functions and every one was a real
+`RET` stub.
+
+`define-code` runs `DisassembleCommand(start, restrict, followFlow=True)` with
+`enableCodeAnalysis(False)` (deterministic: nothing is queued for a later analysis
+run), then `CreateFunctionCmd.fixupFunctionBody` on every function whose entry is in the
+new code. `create-function` disassembles an undefined entry the same way before
+`createFunction`, which otherwise makes a one-byte function. Ghidra disassembles
+non-executable memory unless the "restrict to executable memory" option is set, so
+`create-function` refuses non-executable blocks itself (unless no block is executable,
+as in many raw images), while an explicit `define-code` proceeds with a `warning`.
+
 ## Known Implementation Gotchas
 
 ### 1. DecompilerPool lock

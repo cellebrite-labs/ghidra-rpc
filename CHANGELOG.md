@@ -5,18 +5,31 @@
 ### Added
 
 - `analyze <binary> [--analysis-timeout SECS] [--address-min/--address-max ADDR]`:
-  runs auto-analysis on an already loaded binary (after `load --no-analyze` or a
-  timed-out analysis), over the whole program or a range.
+  runs auto-analysis on an already loaded binary (after `load --no-analyze`, a
+  timed-out analysis, or `define-code`), over the whole program or a range.
+- `define-code <binary> <address> [--end ADDR]`: disassembles undefined bytes
+  following control flow, and recomputes the bodies of functions whose entry
+  it reaches (turning one-byte placeholder functions into real ones).
 - `status` and `ping` report `busy`: the running command, elapsed time, queued
   requests and, during `load`/`analyze`, the stage, current analyzer and
   function/instruction counts.
 - Commands running longer than 30 s print a progress line to stderr every 30 s;
   the daemon log gets the same line during analysis.
+- `functions --with-body` reports `has_code`.
+- `decompile`, `xrefs-from`, `basic-blocks` and raw `pcode` return a `warning`
+  for a function whose entry was never disassembled.
 - `load` returns `already_loaded` for a binary that was loaded before, and a
   `warning` when analysis is incomplete.
 
 ### Changed
 
+- **Breaking:** `create-function` disassembles undefined bytes at the entry
+  point first; it fails on bytes that don't decode or sit in a non-executable
+  block instead of creating a one-byte function.
+- **Breaking:** `disassemble` at an address without an instruction is an error
+  naming what is there (undefined bytes, defined data, unmapped); it only starts
+  at the next instruction when the address is inside one. It previously skipped
+  ahead to the next instruction, or called undefined code bytes "a data section".
 - `--analysis-timeout` cancels analysis through its task monitor and waits for
   the current analyzer to stop before saving.
 
@@ -26,6 +39,7 @@
   reports `binaries: null`.
 - A socket timeout now says what the daemon is busy with, instead of only
   "timed out".
+- SKILL.md's ARM Thumb recovery workflow now includes the re-disassembly step.
 
 ## [0.3.0] - 2026-11-02
 
