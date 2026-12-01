@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 
 import pytest
 from click.testing import CliRunner
@@ -427,3 +428,82 @@ class TestStatusWhileBusy:
         result, calls = self._status(tmp_path, monkeypatch, [None])
         assert (result["running"], result["busy"], result["binaries"]) == (False, None, None)
         assert calls == []
+
+
+class TestProgressMessages:
+    """The stderr heartbeat and the socket-timeout error say what the daemon
+    is doing, so a caller can tell a long command from a hung one."""
+
+    BUSY = {"cmd": "load", "binary": "/big.so-abc123", "elapsed_s": 312.4, "waiting": 2,
+            "progress": {"stage": "analyzing", "message": "Decompiler Switch Analysis",
+                         "functions": 2310, "instructions": 90000}}
+
+    def test_format_duration(self):
+        from ghidra_rpc.cli import _format_duration
+        assert [_format_duration(s) for s in (5, 75, 3725)] == ["5s", "1m15s", "1h02m"]
+
+    def test_heartbeat_for_own_command_shows_progress(self):
+        from ghidra_rpc.cli import _heartbeat_line
+        line = _heartbeat_line("load", 300, self.BUSY)
+        assert line == ("[ghidra-rpc] load: still running after 5m00s - analyzing: "
+                        "Decompiler Switch Analysis, 2310 functions, 90000 instructions")
+
+    def test_heartbeat_while_queued_names_the_blocker(self):
+        from ghidra_rpc.cli import _heartbeat_line
+        line = _heartbeat_line("decompile", 45, self.BUSY)
+        assert line.startswith("[ghidra-rpc] decompile: waiting 45s for the daemon, "
+                               "busy with 'load' on /big.so-abc123 (running 5m12s: ")
+        assert line.endswith(", 2 request(s) queued")
+
+    def test_heartbeat_when_daemon_does_not_answer(self):
+        from ghidra_rpc.cli import _heartbeat_line
+        assert "not responding" in _heartbeat_line("load", 60, None)
+
+    def test_heartbeat_prints_to_stderr_until_stopped(self, tmp_path, monkeypatch):
+        import ghidra_rpc.cli as cli_mod
+
+        monkeypatch.setattr(cli_mod, "_HEARTBEAT_INTERVAL", 0.01)
+        monkeypatch.setattr(cli_mod, "_ping", lambda sock: {"busy": self.BUSY})
+        lines = []
+        monkeypatch.setattr(cli_mod.click, "echo",
+                            lambda msg, err=False: lines.append((msg, err)))
+        stop = cli_mod._start_heartbeat(tmp_path / "s.sock", "load")
+        deadline = time.time() + 5
+        while not lines and time.time() < deadline:
+            time.sleep(0.01)
+        stop.set()
+        assert lines and all(err for _, err in lines)
+        assert lines[0][0].startswith("[ghidra-rpc] load: still running")
+
+    def test_heartbeat_stays_quiet_when_reply_is_imminent(self, tmp_path, monkeypatch):
+        import ghidra_rpc.cli as cli_mod
+
+        monkeypatch.setattr(cli_mod, "_HEARTBEAT_INTERVAL", 0.01)
+        pinged = []
+        monkeypatch.setattr(cli_mod, "_ping",
+                            lambda sock: pinged.append(1) or {"busy": None})
+        lines = []
+        monkeypatch.setattr(cli_mod.click, "echo", lambda msg, err=False: lines.append(msg))
+        stop = cli_mod._start_heartbeat(tmp_path / "s.sock", "load")
+        deadline = time.time() + 5
+        while len(pinged) < 3 and time.time() < deadline:
+            time.sleep(0.01)
+        stop.set()
+        assert lines == []
+
+    def test_timeout_while_queued_explains_and_keeps_json(self, tmp_path, monkeypatch, capsys):
+        import ghidra_rpc.cli as cli_mod
+        import ghidra_rpc.client as client_mod
+
+        def timing_out(*a, **k):
+            raise TimeoutError("timed out")
+
+        monkeypatch.setattr(client_mod, "send_request_with_auto_restart", timing_out)
+        monkeypatch.setattr(cli_mod, "_ping", lambda sock: {"busy": self.BUSY})
+        with pytest.raises(SystemExit) as exc:
+            cli_mod._rpc_command(tmp_path / "p.gpr", "decompile", {"func": "main"})
+        assert exc.value.code == 1
+        out = json.loads(capsys.readouterr().out)
+        assert out["error"] == "TimeoutError"
+        assert "busy with 'load'" in out["message"]
+        assert "will still run" in out["message"]

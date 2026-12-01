@@ -103,9 +103,10 @@ of a very complex function) and runs one command at a time. The CLI waits for th
 command's own budget (`--timeout`, `--socket-timeout`) plus 30 s, or 120 s for commands
 without one; `load` waits until it finishes.
 
-**Fix**: Wait for the operation to complete, or raise that command's timeout option. For
-initial analysis of large binaries, this can take several minutes; check the daemon log
-for progress.
+**Fix**: The `TimeoutError` message names what the daemon is busy with, and the request
+stays queued (it still runs once the daemon is free). `ghidra-rpc status` shows the running
+command in its `busy` field without waiting. Wait for it to finish, or raise the timed-out
+command's own timeout option.
 
 ## `load` Never Returns
 

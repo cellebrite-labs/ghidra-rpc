@@ -6,11 +6,14 @@
 
 - `status` and `ping` report `busy`: the running command, elapsed time and
   queued requests.
+- Commands running longer than 30 s print a progress line to stderr every 30 s.
 
 ### Fixed
 
 - `status` no longer blocks for 120 s behind a running command and then
   reports `binaries: null`.
+- A socket timeout now says what the daemon is busy with, instead of only
+  "timed out".
 
 ## [0.3.0] - 2026-11-02
 

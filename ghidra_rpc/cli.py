@@ -9,6 +9,7 @@ import functools
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -1878,6 +1879,102 @@ def set_processor_context(address: str, register: str, value: int, end_addr: str
 
 # \u2500\u2500\u2500 RPC dispatch helper \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
 
+# Seconds between "still running" lines on stderr while a command is in flight.
+_HEARTBEAT_INTERVAL = 30.0
+
+
+def _format_duration(seconds: float) -> str:
+    """``75`` -> ``"1m15s"``; ``3725`` -> ``"1h02m"``."""
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, seconds = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m{seconds:02d}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h{minutes:02d}m"
+
+
+def _describe_progress(progress: dict | None) -> str:
+    """Render a ping ``busy.progress`` dict, e.g.
+    ``analyzing: Decompiler Switch Analysis, 2310 functions, 90000 instructions``."""
+    if not progress:
+        return ""
+    parts = []
+    head = ": ".join(p for p in (progress.get("stage"), progress.get("message")) if p)
+    if head:
+        parts.append(head)
+    for key in ("functions", "instructions"):
+        if progress.get(key) is not None:
+            parts.append(f"{progress[key]} {key}")
+    return ", ".join(parts)
+
+
+def _describe_busy(busy: dict) -> str:
+    """One line for a ping ``busy`` entry: ``'load' on /x (running 4m10s: ...)``."""
+    text = f"'{str(busy.get('cmd', '?')).replace('_', '-')}'"
+    if busy.get("binary"):
+        text += f" on {busy['binary']}"
+    detail = _format_duration(busy.get("elapsed_s") or 0)
+    progress = _describe_progress(busy.get("progress"))
+    if progress:
+        detail += f": {progress}"
+    text += f" (running {detail})"
+    if busy.get("waiting"):
+        text += f", {busy['waiting']} request(s) queued"
+    return text
+
+
+def _heartbeat_line(cmd: str, elapsed: float, busy: dict | None) -> str:
+    """The stderr line printed every ``_HEARTBEAT_INTERVAL`` while *cmd* runs."""
+    head = f"[ghidra-rpc] {cmd.replace('_', '-')}: "
+    if busy is None:
+        return head + f"no reply after {_format_duration(elapsed)}; daemon not responding to ping"
+    if busy.get("cmd") == cmd:
+        progress = _describe_progress(busy.get("progress"))
+        line = head + f"still running after {_format_duration(elapsed)}"
+        return line + (f" - {progress}" if progress else "")
+    return head + (f"waiting {_format_duration(elapsed)} for the daemon, "
+                   f"busy with {_describe_busy(busy)}")
+
+
+def _start_heartbeat(sock: Path, cmd: str) -> threading.Event:
+    """Print a progress line to stderr every ``_HEARTBEAT_INTERVAL`` seconds
+    until the returned event is set (stdout stays pure JSON).  Lets a caller
+    running a long command -- often an agent reading a background job's
+    output -- tell a working daemon from a hung one."""
+    stop = threading.Event()
+    started = time.monotonic()
+
+    def run():
+        while not stop.wait(_HEARTBEAT_INTERVAL):
+            ping = _ping(sock)
+            if stop.is_set():
+                break
+            busy = ping.get("busy") if ping is not None else None
+            if ping is not None and busy is None:
+                continue   # reply is on its way
+            click.echo(_heartbeat_line(cmd, time.monotonic() - started, busy), err=True)
+
+    threading.Thread(target=run, daemon=True, name="ghidra-rpc-heartbeat").start()
+    return stop
+
+
+def _timeout_message(sock: Path, cmd: str, exc: BaseException) -> str:
+    """Explain a socket timeout using what the daemon reports it is doing."""
+    busy = (_ping(sock) or {}).get("busy")
+    msg = f"No reply from the daemon before the socket timeout ({exc})."
+    if busy is None:
+        return msg
+    if busy.get("cmd") == cmd:
+        return (msg + f" It is still running {_describe_busy(busy)} and will finish "
+                "in the background; raise --socket-timeout (if the command has "
+                "one) to wait for it.")
+    return (msg + f" The daemon is busy with {_describe_busy(busy)}. This request is "
+            "queued behind it and will still run once that finishes; check "
+            "progress with `ghidra-rpc status`.")
+
+
 def _rpc_command(gpr: Path, cmd: str, args: dict, socket_timeout: float | None = None) -> None:
     """Send a command to the daemon, with auto-restart on failure.
 
@@ -1889,8 +1986,14 @@ def _rpc_command(gpr: Path, cmd: str, args: dict, socket_timeout: float | None =
     """
     from ghidra_rpc.client import send_request_with_auto_restart
 
+    sock = session_mod.socket_path_for_project(gpr)
+    heartbeat = _start_heartbeat(sock, cmd)
     try:
-        response = send_request_with_auto_restart(gpr, cmd, args, socket_timeout=socket_timeout)
+        try:
+            response = send_request_with_auto_restart(
+                gpr, cmd, args, socket_timeout=socket_timeout)
+        finally:
+            heartbeat.set()
         # Warn on stderr if a write operation returned verified: false so
         # scripted workflows don't silently ignore failed mutations.
         result = response.get("result", {})
@@ -1906,6 +2009,8 @@ def _rpc_command(gpr: Path, cmd: str, args: dict, socket_timeout: float | None =
     except DaemonError as e:
         click.echo(json.dumps(e.full_response, indent=2))
         sys.exit(1)
+    except TimeoutError as e:   # socket.timeout is an alias of TimeoutError
+        _json_error("TimeoutError", _timeout_message(sock, cmd, e))
     except Exception as e:
         _json_error(type(e).__name__, str(e))
 

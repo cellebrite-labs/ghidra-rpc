@@ -36,8 +36,11 @@ ghidra-rpc/
 │   │                       Daemon commands register via @_daemon_command(), which
 │   │                       adds BINARY + -p and sends the dict the function returns;
 │   │                       helpers _optional_args, _read_json_ops, _parse_int,
-│   │                       _parse_pairs.  status pings first and skips
-│   │                       list_binaries while a command is running
+│   │                       _parse_pairs.  _rpc_command runs a heartbeat thread
+│   │                       (_start_heartbeat: pings every 30 s, prints progress to
+│   │                       stderr) and turns a socket timeout into a message naming
+│   │                       what the daemon is busy with; status pings first and
+│   │                       skips list_binaries while busy
 │   ├── client.py         — Local transport client (send_request, auto-restart logic)
 │   ├── daemon.py         — Daemon lifecycle (start_blocking, start_background,
 │   │                       stop_daemon, is_running, default_start_timeout —
@@ -165,7 +168,8 @@ ghidra-rpc/
     │                              raised from command bodies), set-comment's
     │                              --comment option, list-bookmarks --category,
     │                              search-decompiled --address-min/max forwarding,
-    │                              disassemble --with-instructions, status while busy
+    │                              disassemble --with-instructions, status while busy,
+    │                              heartbeat/timeout messages
     ├── test_search_decompiled.py — search_decompiled handler logic (regex matching,
     │                              class_filter, limit/max_functions truncation,
     │                              scanned_range/next_unscanned_address, address

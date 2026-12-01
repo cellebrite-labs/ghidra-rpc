@@ -105,6 +105,9 @@ one.
   (best-effort); the binary is saved with whatever analysis completed in time.
   Either way the CLI waits for the whole load (import, analysis, save) to finish — on large
   binaries, pass it or run `load` in the background so your shell doesn't block.
+  While a command runs longer than 30 s, the CLI prints a progress line to **stderr**
+  every 30 s (stdout stays pure JSON); `status` shows the running command in its `busy`
+  field without waiting for it.
 
 ### Listing
 
@@ -318,6 +321,8 @@ Error responses look like:
 
 Common errors:
 - **DaemonNotRunning**: Daemon isn't started. Tell the user to run `ghidra-rpc start`.
+- **TimeoutError**: No reply in time. The message says if the daemon is busy with another
+  command (e.g. a long `load`); the request stays queued and still runs when that finishes.
 - **ValueError**: Bad argument (ambiguous name, invalid address). The message usually tells
   you what to do - e.g., use a more specific name or an address.
 - **RuntimeError**: Ghidra-level error. For GUI-only commands in headless mode, the error
