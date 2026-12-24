@@ -104,7 +104,9 @@ class DecompilerPool:
 # between progress lines in the daemon log.
 _ANALYSIS_SAMPLE_INTERVAL = 5.0
 _ANALYSIS_LOG_INTERVAL = 30.0
-# After a timeout cancels analysis, how long to wait for the current analyzer
+# Seconds between checks for a daemon stop while analysis runs.
+_ANALYSIS_POLL_INTERVAL = 0.5
+# After analysis is cancelled, how long to wait for the current analyzer
 # to notice before carrying on (and saving) anyway.
 _ANALYSIS_CANCEL_GRACE = 120.0
 
@@ -165,9 +167,9 @@ def _run_analysis(program, *, timeout: int | None = None, restrict=None) -> bool
     function/instruction counts are published to ``ping`` (see ``activity``)
     and logged every ``_ANALYSIS_LOG_INTERVAL`` seconds.
 
-    *timeout* cancels analysis through its monitor after that many seconds;
-    whatever finished is kept.  Returns True if analysis completed, False if
-    the timeout stopped it.
+    *timeout* cancels analysis through its monitor after that many seconds,
+    and so does stopping the daemon; whatever finished is kept.  Returns True
+    if analysis completed, False if it was cancelled.
 
     Analyzers only write inside a transaction.  Right after import,
     GhidraProject holds one open on the program, and in a GUI tool the
@@ -205,23 +207,29 @@ def _run_analysis(program, *, timeout: int | None = None, restrict=None) -> bool
     activity.update_progress(stage="analyzing")
     threading.Thread(target=_worker, daemon=True, name="ghidra-analysis").start()
     started = time.monotonic()
-    last_log = started
+    last_log = last_sample = started
     deadline = started + timeout if timeout is not None else None
-    timed_out = False
+    cancelled = False
     while True:
-        wait = _ANALYSIS_SAMPLE_INTERVAL
+        wait = _ANALYSIS_POLL_INTERVAL
         if deadline is not None:
             wait = max(0.0, min(wait, deadline - time.monotonic()))
         if finished.wait(wait):
             break
         now = time.monotonic()
-        log = now - last_log >= _ANALYSIS_LOG_INTERVAL
-        if log:
-            last_log = now
-        _publish_analysis_progress(program, mgr, now - started, log=log)
-        if deadline is not None and now >= deadline:
-            timed_out = True
-            logger.warning("Analysis timed out after %d s; cancelling it.", timeout)
+        timed_out = deadline is not None and now >= deadline
+        cancelled = timed_out or activity.stop_requested()
+        if cancelled or now - last_sample >= _ANALYSIS_SAMPLE_INTERVAL:
+            last_sample = now
+            log = now - last_log >= _ANALYSIS_LOG_INTERVAL
+            if log:
+                last_log = now
+            _publish_analysis_progress(program, mgr, now - started, log=log)
+        if cancelled:
+            if timed_out:
+                logger.warning("Analysis timed out after %d s; cancelling it.", timeout)
+            else:
+                logger.warning("The daemon is stopping; cancelling analysis.")
             stopped = _cancel_and_wait(monitor, finished, _ANALYSIS_CANCEL_GRACE)
             if not stopped or not own_thread:
                 # In a GUI tool the analysis runs as the tool's background task;
@@ -238,7 +246,7 @@ def _run_analysis(program, *, timeout: int | None = None, restrict=None) -> bool
 
     if exc_box[0] is not None:
         raise exc_box[0]
-    return not timed_out and not monitor.isCancelled()
+    return not cancelled and not monitor.isCancelled()
 
 
 def _cancel_and_wait(monitor, finished: threading.Event, grace: float) -> bool:
@@ -516,7 +524,7 @@ class HeadlessContext:
         """Run auto-analysis on an already loaded program and save it.
 
         *restrict* limits it to an AddressSetView.  Returns True if analysis
-        completed, False if *timeout* stopped it.  Completing a whole-program
+        completed, False if it was cancelled.  Completing a whole-program
         run marks the program analyzed.
         """
         completed = _run_analysis(pi.program, timeout=timeout, restrict=restrict)

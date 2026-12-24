@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from ghidra_rpc.server import activity
 from ghidra_rpc.server.context import _fmt_address
 from ghidra_rpc.server.main import register_handler
 from ghidra_rpc.server.tools._common import (  # _find_function is re-exported
@@ -145,6 +146,7 @@ def _handle_search_decompiled(ctx, args: dict) -> dict:
         if functions_searched >= max_functions or len(matches) >= limit:
             truncated = True
             break
+        activity.check_stop()
         functions_searched += 1
 
         try:

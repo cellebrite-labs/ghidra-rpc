@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ghidra_rpc.server import activity
 from ghidra_rpc.server.context import _fmt_address
 from ghidra_rpc.server.main import register_handler
 
@@ -38,7 +39,9 @@ def _handle_load(ctx, args: dict) -> dict:
                 f"load does not re-run it. Run `analyze {short_name}` to analyze it."
             )
     elif analyze and not pi.analysis_complete:
-        reason = " (stopped by --analysis-timeout)" if analysis_timeout is not None else ""
+        reason = (" (the daemon was stopped)" if activity.stop_requested()
+                  else " (stopped by --analysis-timeout)" if analysis_timeout is not None
+                  else "")
         result["warning"] = (
             f"Analysis did not complete{reason}; the results so far were saved. "
             f"Run `analyze {short_name}` to analyze again, or `analyze "
@@ -63,7 +66,7 @@ def _handle_analyze(ctx, args: dict) -> dict:
 
     Returns a dict with:
         binary            -- program key
-        completed         -- whether this run finished (false: timed out)
+        completed         -- whether this run finished (false: cancelled)
         analysis_complete -- whether the program counts as fully analyzed
         range             -- {min, max} analyzed, or null for the whole program
         elapsed_s         -- wall-clock seconds
@@ -115,8 +118,9 @@ def _handle_analyze(ctx, args: dict) -> dict:
         "instructions_after":  int(listing.getNumInstructions()),
     }
     if not completed:
+        cause = "stopping the daemon" if activity.stop_requested() else "--analysis-timeout"
         result["warning"] = (
-            "Analysis was stopped by --analysis-timeout; the results so far were "
+            f"Analysis was stopped by {cause}; the results so far were "
             "saved. Run analyze again (it starts over) to finish."
         )
     return result

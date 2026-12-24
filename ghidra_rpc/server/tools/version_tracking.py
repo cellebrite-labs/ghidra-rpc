@@ -6,6 +6,7 @@ import dataclasses
 import logging
 import time
 
+from ghidra_rpc.server import activity
 from ghidra_rpc.server.context import _fmt_address
 from ghidra_rpc.server.main import register_handler
 from ghidra_rpc.server.tools._common import _decompile
@@ -194,6 +195,7 @@ def _handle_version_track(ctx, args: dict) -> dict:
         # Run each correlator manually
         correlators_run = []
         for factory_class in _CORRELATOR_FACTORIES:
+            activity.check_stop()
             ok = _run_single_correlator(
                 vt_session, src_prog, dst_prog,
                 src_addr_set, dst_addr_set, factory_class,
@@ -202,6 +204,7 @@ def _handle_version_track(ctx, args: dict) -> dict:
                 correlators_run.append(factory_class.rsplit(".", 1)[-1])
 
         # Run BSim if available
+        activity.check_stop()
         bsim_ran = _run_bsim_correlator(vt_session, src_prog, dst_prog)
         if bsim_ran:
             correlators_run.append("BSimProgramCorrelatorFactory")
@@ -452,12 +455,14 @@ def _handle_match_function(ctx, args: dict) -> dict:
         candidates = []
 
         for factory_class in _CORRELATOR_FACTORIES:
+            activity.check_stop()
             _run_correlator_and_collect(
                 vt_session, src_prog, dst_prog, src_addr_set, dst_addr_set,
                 src_addr_str, candidates, factory_class,
             )
 
         # Try BSim
+        activity.check_stop()
         try:
             from ghidra.feature.vt.api import BSimProgramCorrelatorFactory
             _run_correlator_and_collect(
@@ -583,6 +588,7 @@ def _handle_decompile_all(ctx, args: dict) -> dict:
     errors = 0
 
     for func in funcs_to_decompile:
+        activity.check_stop()
         try:
             result = _decompile(pi, func, timeout)
 

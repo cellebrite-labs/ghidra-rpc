@@ -136,7 +136,7 @@ would break the decompiler-based analyzers), and a monitor implemented in Python
 JPype costs ~1.1 us per call. Analysis calls the monitor ~230k times a second
 (`checkCancelled`/`isCancelled`), so that is up to ~25% slower analysis.
 
-`timeout=N` cancels the monitor after N s (re-cancelling while an analyzer has
+`timeout=N` cancels the monitor after N s, and stopping the daemon cancels it too (re-cancelling while an analyzer has
 cancelling disabled) and waits up to 120 s for the current analyzer to stop before
 carrying on; returns `False`. In a GUI tool the monitor only ends the wait in
 `analyzeChanges` (`waitForAnalysis`), so it also calls `cancelQueuedTasks()` to drop

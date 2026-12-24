@@ -124,6 +124,18 @@ class _ServerFixture:
                 _send_request(self.sock_path, "stop")
         except OSError:
             pass
+        # Don't leave "stopping" behind for handlers other tests call directly.
+        activity.reset()
+
+
+    def _start(self, cmd, args):
+        """Send a request from a thread; its response lands in the dict."""
+        box = {}
+        t = threading.Thread(
+            target=lambda: box.setdefault("resp", _send_request(self.sock_path, cmd, args)),
+            daemon=True)
+        t.start()
+        return t, box
 
 
 class TestProtocol(_ServerFixture):
@@ -211,14 +223,6 @@ class TestBusyReporting(_ServerFixture):
     """``ping`` answers outside the handler lock and reports what holds it,
     so a long command can be told apart from a hung daemon."""
 
-    def _start(self, cmd, args):
-        box = {}
-        t = threading.Thread(
-            target=lambda: box.setdefault("resp", _send_request(self.sock_path, cmd, args)),
-            daemon=True)
-        t.start()
-        return t, box
-
     def test_idle_daemon_reports_not_busy(self):
         assert _send_request(self.sock_path, "ping")["result"]["busy"] is None
 
@@ -268,3 +272,69 @@ class TestBusyReporting(_ServerFixture):
         server_main.register_handler("boom", boom)
         assert _send_request(self.sock_path, "boom")["ok"] is False
         assert _send_request(self.sock_path, "ping")["result"]["busy"] is None
+
+
+class TestStopWhileBusy(_ServerFixture):
+    """run_server's caller closes every program as soon as it returns, so it
+    must not return while a handler is still using them."""
+
+    def test_running_command_finishes_before_the_server_returns(self):
+        t, box = self._start("slow", {})
+        assert self.slow_started.wait(5)
+        assert _send_request(self.sock_path, "stop")["ok"] is True
+
+        self.server_thread.join(1.5)   # longer than the accept() timeout
+        assert self.server_thread.is_alive()
+        # Still reachable meanwhile, so nobody starts a second daemon.
+        assert _send_request(self.sock_path, "ping")["result"]["busy"]["cmd"] == "slow"
+
+        self.slow_release.set()
+        t.join(5)
+        self.server_thread.join(5)
+        assert box["resp"]["result"] == {"done": True}
+        assert not self.server_thread.is_alive()
+        assert not self.sock_path.exists()
+
+    def test_queued_command_is_refused(self):
+        t1, box1 = self._start("slow", {})
+        assert self.slow_started.wait(5)
+        t2, box2 = self._start("echo", {})
+        deadline = time.time() + 5
+        while _send_request(self.sock_path, "ping")["result"]["busy"]["waiting"] != 1:
+            assert time.time() < deadline
+            time.sleep(0.02)
+        _send_request(self.sock_path, "stop")
+
+        self.slow_release.set()
+        t1.join(5)
+        t2.join(5)
+        assert box1["resp"]["ok"] is True
+        assert box2["resp"]["error"] == "DaemonStopping"
+
+    def test_handlers_can_see_the_stop_request(self):
+        from ghidra_rpc.server import activity
+        from ghidra_rpc.server import main as server_main
+
+        def sweep(ctx, args):
+            self.slow_started.set()
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                activity.check_stop()
+                time.sleep(0.01)
+
+        server_main.register_handler("sweep", sweep)
+        t, box = self._start("sweep", {})
+        assert self.slow_started.wait(5)
+        assert activity.stop_requested() is False
+        _send_request(self.sock_path, "stop")
+        t.join(3)
+        assert box["resp"]["error"] == "DaemonStopping"
+
+    def test_gives_up_on_a_stuck_command(self, monkeypatch):
+        from ghidra_rpc.server import main as server_main
+        monkeypatch.setattr(server_main, "_DRAIN_TIMEOUT", 0.2)
+        self._start("slow", {})
+        assert self.slow_started.wait(5)
+        _send_request(self.sock_path, "stop")
+        self.server_thread.join(4)
+        assert not self.server_thread.is_alive()

@@ -8,6 +8,10 @@ command queues behind it.  ``ping`` is answered outside that lock and reports
 Only plain Python values live here: ``snapshot()`` must never call into Ghidra,
 because ``ping`` doubles as the liveness check and has to answer at once.  Long
 handlers publish their own progress through ``update_progress()``.
+
+It also carries the opposite signal: when the daemon is told to stop, it waits
+for the running command, so long handlers poll ``stop_requested()`` or
+``check_stop()`` between steps and end early.
 """
 
 from __future__ import annotations
@@ -18,6 +22,28 @@ import time
 _lock = threading.Lock()
 _current: dict | None = None
 _waiting = 0
+_stop_event: threading.Event | None = None
+
+
+class DaemonStopping(RuntimeError):
+    """A command was refused or cut short because the daemon is stopping."""
+
+
+def set_stop_event(event: threading.Event) -> None:
+    """Use *event* (set when the daemon is told to stop) for ``stop_requested()``."""
+    global _stop_event
+    _stop_event = event
+
+
+def stop_requested() -> bool:
+    """True once the daemon has been told to stop."""
+    return _stop_event is not None and _stop_event.is_set()
+
+
+def check_stop() -> None:
+    """Raise ``DaemonStopping`` once the daemon has been told to stop."""
+    if stop_requested():
+        raise DaemonStopping("The daemon is stopping, so this command was not completed.")
 
 
 def wait_start() -> None:
@@ -83,7 +109,8 @@ def snapshot() -> dict | None:
 
 def reset() -> None:
     """Forget all state (tests only)."""
-    global _current, _waiting
+    global _current, _waiting, _stop_event
     with _lock:
         _current = None
         _waiting = 0
+        _stop_event = None

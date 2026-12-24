@@ -75,15 +75,18 @@ ghidra-rpc/
 │   │
 │   └── server/           — Daemon internals (runs inside Ghidra's JVM via pyghidra)
 │       ├── __init__.py
-│       ├── main.py       — Socket server, request dispatch, handler registry
+│       ├── main.py       — Socket server, request dispatch, handler registry. On stop,
+│       │                   run_server waits (_DRAIN_TIMEOUT) for the running handler
+│       │                   before returning, since the caller then closes the programs
 │       ├── activity.py   — The running command + its progress (plain Python state);
-│       │                   ping reports it as `busy` without taking the handler lock
+│       │                   ping reports it as `busy` without taking the handler lock.
+│       │                   Also stop_requested() / check_stop(), polled by long handlers
 │       ├── launcher.py   — Ghidra init (headless & GUI), macOS framework Python re-exec
 │       ├── _gui_launcher.py — GUI launcher (adapted from pyghidra-mcp)
 │       ├── context.py    — HeadlessContext, GuiContext, DecompilerPool, ProgramInfo,
 │       │                   _run_analysis() (worker thread + TaskMonitorAdapter;
 │       │                   samples analyzer name/counts into activity every 5 s;
-│       │                   timeout cancels via the monitor; opens its own
+│       │                   timeout or daemon stop cancels via the monitor; opens its own
 │       │                   transaction when nothing else holds one),
 │       │                   analyze_program() on both contexts,
 │       │                   _fmt_address() / _parse_address() (0x-prefixed address
@@ -173,7 +176,8 @@ ghidra-rpc/
     ├── conftest.py              — `short_tmp_path` fixture (short /tmp-rooted dir for
     │                              AF_UNIX sockets; see gotcha 9)
     ├── test_protocol.py         — Wire protocol tests (no Ghidra needed), incl. ping's
-    │                              `busy` report while a handler holds the lock
+    │                              `busy` report while a handler holds the lock, and
+    │                              stop waiting for the running command
     ├── test_client.py           — Client + session tests (no Ghidra needed)
     ├── test_session_registry.py — Registry, discover-instances, list-instances CLI
     ├── test_cli.py              — General CLI-parsing tests (no Ghidra needed): the
@@ -383,7 +387,9 @@ uv run ghidra-rpc decompile ls main
 
 6. **Handler serialisation**: All handler invocations are serialised by `_HANDLER_LOCK`.
    Never hold long-running resources across handler boundaries; the lock blocks all
-   other commands until the current one completes.
+   other commands until the current one completes. `stop` waits for the running
+   handler too, so a handler that loops over many functions must call
+   `activity.check_stop()` on each iteration (outside any `try` that swallows errors).
 
 7. **`list-instances`/`stop --all` glob real `/tmp`, not just the registry**: sockets
    always live in `/tmp` (`%LOCALAPPDATA%\ghidra-rpc` on Windows; not covered by

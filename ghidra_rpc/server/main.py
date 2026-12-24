@@ -12,6 +12,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 import traceback
 import uuid
 from pathlib import Path
@@ -34,6 +35,10 @@ _HANDLERS: dict[str, Any] = {}
 # eliminates the race entirely.
 _HANDLER_LOCK = threading.Lock()
 
+# Seconds a stopping daemon waits for the running command before closing the
+# project anyway.  Below daemon.STOP_TIMEOUT, to leave time for saving.
+_DRAIN_TIMEOUT = 90.0
+
 
 def register_handler(cmd: str, handler):
     """Register a command handler function."""
@@ -46,8 +51,13 @@ def _handle_connection(
     shutdown_event: threading.Event,
     session: Session,
     auth_token: str | None,
+    in_flight: set[threading.Thread],
 ):
-    """Handle a single client connection: read request, dispatch, send response."""
+    """Handle a single client connection: read request, dispatch, send response.
+
+    The thread is in *in_flight* from before it waits for the handler lock
+    until its response is sent, so a stopping server can wait for it.
+    """
     try:
         buf = b""
         while b"\n" not in buf:
@@ -112,11 +122,18 @@ def _handle_connection(
             shutdown_event.set()
             return
         elif cmd in _HANDLERS:
+            # Join in_flight before looking at the shutdown event (which
+            # run_server sets before looking at in_flight), so no handler can
+            # start once the server considers itself drained.
+            in_flight.add(threading.current_thread())
             try:
                 activity.wait_start()
                 with _HANDLER_LOCK:
                     activity.begin(cmd, args)
                     try:
+                        if shutdown_event.is_set():
+                            raise activity.DaemonStopping(
+                                f"The daemon is stopping; '{cmd}' was not run.")
                         result = _HANDLERS[cmd](ctx, args)
                     finally:
                         activity.end()
@@ -144,12 +161,15 @@ def _handle_connection(
         logger.error(f"Connection handler error: {e}", exc_info=True)
     finally:
         conn.close()
+        in_flight.discard(threading.current_thread())
 
 
 def run_server(session: Session, ctx: Any) -> None:
     """Run the RPC server on the platform's local transport.
 
-    Blocks until a 'stop' command is received or the process is interrupted.
+    Blocks until a 'stop' command is received or the process is interrupted,
+    and then until the running command has finished (at most
+    ``_DRAIN_TIMEOUT`` seconds): the caller closes the programs next.
     """
     # Configure logging so tool handlers' messages are visible
     logging.basicConfig(
@@ -168,11 +188,11 @@ def run_server(session: Session, ctx: Any) -> None:
     server_sock.settimeout(1.0)  # Allow periodic checking of shutdown event
 
     shutdown_event = threading.Event()
+    activity.set_stop_event(shutdown_event)
+    in_flight: set[threading.Thread] = set()
 
-    logger.info(f"ghidra-rpc server listening on {sock_path}")
-
-    try:
-        while not shutdown_event.is_set():
+    def serve_while(condition) -> None:
+        while condition():
             try:
                 conn, _ = server_sock.accept()
             except socket.timeout:
@@ -183,10 +203,29 @@ def run_server(session: Session, ctx: Any) -> None:
             # Handle each connection in a thread so the server stays responsive
             t = threading.Thread(
                 target=_handle_connection,
-                args=(conn, ctx, shutdown_event, session, auth_token),
+                args=(conn, ctx, shutdown_event, session, auth_token, in_flight),
                 daemon=True,
             )
             t.start()
+
+    logger.info(f"ghidra-rpc server listening on {sock_path}")
+
+    try:
+        try:
+            serve_while(lambda: not shutdown_event.is_set())
+        except KeyboardInterrupt:
+            logger.info("Interrupted; shutting down.")
+        shutdown_event.set()
+
+        # Keep answering (ping, and refusals) until the running command ends.
+        if in_flight:
+            logger.info("Waiting for the running command to finish: %s", activity.snapshot())
+            server_sock.settimeout(0.1)
+            deadline = time.monotonic() + _DRAIN_TIMEOUT
+            serve_while(lambda: in_flight and time.monotonic() < deadline)
+            if in_flight:
+                logger.warning("Command still running after %.0f s; shutting down anyway: %s",
+                               _DRAIN_TIMEOUT, activity.snapshot())
     finally:
         server_sock.close()
         transport.remove_endpoint(sock_path)

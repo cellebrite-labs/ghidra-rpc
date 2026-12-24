@@ -79,7 +79,7 @@ list was cut and rerun with a higher `--limit`.
 | Command | Description | Example |
 |---------|-------------|---------|
 | `ghidra-rpc start --project <gpr> [--headless] [--detach] [--timeout SECS] [--ghidra-install-dir DIR]` | Start daemon (blocking by default; `--detach` backgrounds it) | `ghidra-rpc start -p /tmp/re.gpr --headless --detach` |
-| `ghidra-rpc stop --project <gpr>` | Stop the daemon (returns once it has saved and shut down) | `ghidra-rpc stop -p /tmp/re.gpr` |
+| `ghidra-rpc stop --project <gpr>` | Stop the daemon (returns once it has saved and shut down). It first waits up to 90 s for a running command: `load`/`analyze` end early and keep partial analysis, sweeps like `decompile-all` fail with `DaemonStopping`, as do queued commands | `ghidra-rpc stop -p /tmp/re.gpr` |
 | `ghidra-rpc status --project <gpr>` | Check if daemon is running | `ghidra-rpc status -p /tmp/re.gpr` |
 | `ghidra-rpc list-instances [--all]` | List running daemons and their projects (`--all` also lists registered-but-dead ones); use it to find the `--project` of a daemon that is already up | `ghidra-rpc list-instances` |
 | `ghidra-rpc stop --all` | Stop every running daemon | `ghidra-rpc stop --all` |
@@ -126,7 +126,7 @@ the binary was loaded before (load never re-runs analysis then; a `warning` says
 
 `analyze` returns `{binary, completed, analysis_complete, range, elapsed_s,
 functions_before, functions_after, instructions_before, instructions_after}`; `completed`
-is false when `--analysis-timeout` stopped it. It re-runs Ghidra's analyzers from the start
+is false when `--analysis-timeout` or stopping the daemon ended it early. It re-runs Ghidra's analyzers from the start
 (over the range, if given), so it also finishes an analysis that hit `--analysis-timeout`.
 
 **Large binaries: analysis time grows fast with size.** Measured on one machine: a 1 MB

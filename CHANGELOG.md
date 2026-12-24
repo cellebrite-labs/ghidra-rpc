@@ -41,6 +41,10 @@
   "timed out".
 - `version-track` and `match-function` no longer mark an unanalyzed binary as
   analyzed.
+- `stop` waits up to 90 s for the running command instead of closing the project
+  under it. Analysis is cancelled and its partial results saved; `decompile-all`,
+  `search-decompiled`, `version-track`, `match-function` and queued commands fail
+  with `DaemonStopping`.
 - `set-signature` sets `verified` by comparing the resulting signature with the
   requested one; re-applying the current signature is no longer `verified: false`.
 - `modify-struct --field-offset` and the `set-processor-context` value accept hex.
