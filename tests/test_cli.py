@@ -542,3 +542,21 @@ class TestAnalysisCommands:
                             "args": {"binary": "bin", "address": "0x1000", "end": "0x10ff"}}
         captured = self._invoke(tmp_path, monkeypatch, ["define-code", "bin", "0x1000"])
         assert captured["args"] == {"binary": "bin", "address": "0x1000"}
+
+
+@pytest.mark.parametrize("argv, key, expected", [
+    (["modify-struct", "bin", "Node", "--field-offset", "0x10", "--new-name", "x"],
+     "field_offset", 16),
+    (["modify-struct", "bin", "Node", "--field-offset", "16", "--new-name", "x"],
+     "field_offset", 16),
+    (["set-processor-context", "bin", "0x1000", "TMode", "0x1"], "value", 1),
+    (["set-processor-context", "bin", "0x1000", "TMode", "1"], "value", 1),
+])
+def test_integer_arguments_accept_hex(tmp_path, monkeypatch, argv, key, expected):
+    import ghidra_rpc.cli as cli_mod
+    captured = {}
+    monkeypatch.setattr(cli_mod, "_rpc_command",
+                        lambda gpr, cmd, args, socket_timeout=None: captured.update(args))
+    result = CliRunner().invoke(cli, [*argv, "--project", str(tmp_path / "t.gpr")])
+    assert result.exit_code == 0, result.output
+    assert captured[key] == expected

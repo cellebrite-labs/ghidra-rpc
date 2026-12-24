@@ -43,6 +43,7 @@
   analyzed.
 - `set-signature` sets `verified` by comparing the resulting signature with the
   requested one; re-applying the current signature is no longer `verified: false`.
+- `modify-struct --field-offset` and the `set-processor-context` value accept hex.
 - SKILL.md's ARM Thumb recovery workflow now includes the re-disassembly step.
 - Docs and `--help`: corrected the Ghidra and Java minimums, output shapes, default
   limits, and the `delete-function`, `write-bytes`, `list-labels`, `pcode --high` and

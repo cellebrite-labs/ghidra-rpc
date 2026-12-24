@@ -182,7 +182,8 @@ ghidra-rpc/
     │                              --comment option, list-bookmarks --category,
     │                              search-decompiled --address-min/max forwarding,
     │                              disassemble --with-instructions, status while busy,
-    │                              heartbeat/timeout messages, analyze/define-code args
+    │                              heartbeat/timeout messages, analyze/define-code args,
+    │                              hex integer arguments
     ├── test_search_decompiled.py — search_decompiled handler logic (regex matching,
     │                              class_filter, limit/max_functions truncation,
     │                              scanned_range/next_unscanned_address, address

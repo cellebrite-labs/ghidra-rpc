@@ -1166,7 +1166,7 @@ def create_union(
 @_daemon_command("modify-struct")
 @click.argument("struct_name")
 @click.option(
-    "--field-offset", "field_offset", type=int, default=None,
+    "--field-offset", "field_offset", type=HEX_INT, default=None,
     help="Byte offset of the field to modify.",
 )
 @click.option(
@@ -1887,7 +1887,7 @@ def get_processor_context(address: str, register: str):
 @_daemon_command("set-processor-context")
 @click.argument("address")
 @click.argument("register")
-@click.argument("value", type=int)
+@click.argument("value", type=HEX_INT)
 @click.option(
     "--end", "end_addr", default="",
     help="End address (inclusive). Defaults to ADDRESS (single address).",
