@@ -41,6 +41,8 @@
   "timed out".
 - `version-track` and `match-function` no longer mark an unanalyzed binary as
   analyzed.
+- `set-signature` sets `verified` by comparing the resulting signature with the
+  requested one; re-applying the current signature is no longer `verified: false`.
 - SKILL.md's ARM Thumb recovery workflow now includes the re-disassembly step.
 - Docs and `--help`: corrected the Ghidra and Java minimums, output shapes, default
   limits, and the `delete-function`, `write-bytes`, `list-labels`, `pcode --high` and

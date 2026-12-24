@@ -295,8 +295,32 @@ def _sanitize_signature(sig: str) -> tuple[str, str | None]:
     return sig, extracted_cc
 
 
+def _signature_matches(requested, actual) -> bool:
+    """True if *actual* has *requested*'s return type, parameter types, given
+    parameter names and varargs (both are Ghidra ``FunctionSignature``s).
+
+    The function name and calling convention are not compared: Ghidra renames
+    only default-named functions, and the parser doesn't take a convention.
+    """
+    req_args, act_args = list(requested.getArguments()), list(actual.getArguments())
+    return (
+        len(req_args) == len(act_args)
+        and bool(requested.hasVarArgs()) == bool(actual.hasVarArgs())
+        and bool(actual.getReturnType().isEquivalent(requested.getReturnType()))
+        and all(
+            a.getDataType().isEquivalent(r.getDataType())
+            and (not r.getName() or str(r.getName()) == str(a.getName()))
+            for r, a in zip(req_args, act_args)
+        )
+    )
+
+
 def _handle_set_function_signature(ctx, args: dict) -> dict:
-    """Set a function's signature/prototype."""
+    """Set a function's signature/prototype.
+
+    ``verified`` compares the signature read back with the requested one, so
+    re-applying the current signature is verified too.
+    """
     binary = args.get("binary", "")
     target = args.get("target", "")
     signature = args.get("signature", "")
@@ -349,13 +373,19 @@ def _handle_set_function_signature(ctx, args: dict) -> dict:
 
         # Read back the committed signature to verify it applied correctly.
         new_sig = str(func.getSignature())
+        # An automatic `this` is in the full signature but not in the formal
+        # one, and the caller may have written it or left it out.
+        verified = any(_signature_matches(parsed, func.getSignature(formal))
+                       for formal in (False, True))
+        if extracted_cc:
+            verified = verified and cc_applied == extracted_cc
         result = {
             "address": address,
             "old_signature": old_sig,
             "new_signature": new_sig,
             # Legacy alias — kept for backward compat
             "signature": new_sig,
-            "verified": new_sig != old_sig,
+            "verified": verified,
         }
         if cc_applied:
             result["calling_convention"] = cc_applied

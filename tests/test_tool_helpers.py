@@ -3,7 +3,7 @@
 Two kinds of logic live here, both reachable without a JVM:
 
 * Pure helpers (``_normalise_decompiled``, ``_normalise_disassembly``,
-  ``_sanitize_signature``, ``_format_hexdump``).
+  ``_sanitize_signature``, ``_signature_matches``, ``_format_hexdump``).
 * Argument validation that handlers perform *before* they resolve a program
   (``write_bytes``, ``assemble``, ``function_diff``, ``decompile_all``,
   ``goto``) -- each test also asserts the program was never looked up, so a
@@ -25,7 +25,7 @@ import pytest
 from ghidra_rpc.server.tools.disassembly import _handle_assemble
 from ghidra_rpc.server.tools.memory import _format_hexdump, _handle_write_bytes
 from ghidra_rpc.server.context import ProgramInfo
-from ghidra_rpc.server.tools.modifications import _sanitize_signature
+from ghidra_rpc.server.tools.modifications import _sanitize_signature, _signature_matches
 from ghidra_rpc.server.tools.navigation import _handle_goto
 from ghidra_rpc.server.tools.version_tracking import (
     _handle_decompile_all,
@@ -379,6 +379,40 @@ def test_vt_restore_keeps_analysis_state_and_path(monkeypatch):
         "/a": ("a", False, Path("/bin/a")), "/b": ("b", True, Path("/bin/b"))}
     assert ctx.programs["/a"].program is ctx.project.openProgram.return_value
     assert ctx._take_ownership.call_count == 2
+
+
+# ── set_function_signature read-back ──────────────────────────────────────────
+
+class _Type:
+    def __init__(self, name):
+        self.name = name
+
+    def isEquivalent(self, other):
+        return self.name == other.name
+
+
+def _sig(ret, *params, varargs=False):
+    """Fake FunctionSignature; each param is "type name" or just "type"."""
+    def arg(text):
+        type_, _, name = text.partition(" ")
+        return types.SimpleNamespace(getDataType=lambda: _Type(type_), getName=lambda: name)
+    args = [arg(p) for p in params]
+    return types.SimpleNamespace(getReturnType=lambda: _Type(ret), getArguments=lambda: args,
+                                 hasVarArgs=lambda: varargs)
+
+
+class TestSignatureMatches:
+    @pytest.mark.parametrize("requested, actual, expected", [
+        (_sig("int", "char* s"), _sig("int", "char* s"), True),
+        (_sig("int", "char*"), _sig("int", "char* param_1"), True),   # unnamed
+        (_sig("int", "char* s"), _sig("int", "char* t"), False),
+        (_sig("int", "char* s"), _sig("int", "void* s"), False),
+        (_sig("int"), _sig("void"), False),
+        (_sig("int", "int a"), _sig("int", "int a", "int b"), False),
+        (_sig("int", "int a", varargs=True), _sig("int", "int a"), False),
+    ])
+    def test_compares_types_names_and_varargs(self, requested, actual, expected):
+        assert _signature_matches(requested, actual) is expected
 
 
 # ── goto (GUI-only) ───────────────────────────────────────────────────────────

@@ -388,7 +388,11 @@ Most single-item edits (`rename-function`, `rename-symbol`, `create-label`, `set
 `set-signature`, `retype-variable`, `rename-variable`, `set-calling-convention`, `set-thunk`,
 `set-flow-override`, `set-equate`, `set-processor-context`, `write-bytes`, and each
 `batch-edit-variable` result) include a `verified` boolean that confirms the change was read
-back after committing. `verified: false` also prints a warning on stderr.
+back after committing. `verified: false` also prints a warning on stderr. For `set-signature`
+it means Ghidra kept a different type, name or calling convention than you asked for (compare
+`new_signature`).
+Leave `this` out of a `__thiscall` signature: Ghidra adds it and picks its type (`void *` in a
+namespace made with `create-namespace`).
 
 You can also save explicitly at any time:
 ```bash

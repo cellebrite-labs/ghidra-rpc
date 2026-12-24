@@ -3081,6 +3081,13 @@ class TestFunctionLifecycle:
         })["result"]
 
         assert result["verified"] is True
+        # Applying the signature it already has is verified too.
+        again = rpc(sock, "set_function_signature", {
+            "binary": binary, "target": "str_dup_upper",
+            "signature": "char * str_dup_upper(char * text);",
+        })["result"]
+        assert again["old_signature"] == again["new_signature"]
+        assert again["verified"] is True
         entry = _function_entry(daemon, binary, "str_dup_upper")
         assert "str_dup_upper(char * text)" in entry["signature"], entry
 
