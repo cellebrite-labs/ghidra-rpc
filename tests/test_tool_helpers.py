@@ -17,12 +17,14 @@ from __future__ import annotations
 import sys
 import threading
 import types
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
 from ghidra_rpc.server.tools.disassembly import _handle_assemble
 from ghidra_rpc.server.tools.memory import _format_hexdump, _handle_write_bytes
+from ghidra_rpc.server.context import ProgramInfo
 from ghidra_rpc.server.tools.modifications import _sanitize_signature
 from ghidra_rpc.server.tools.navigation import _handle_goto
 from ghidra_rpc.server.tools.version_tracking import (
@@ -32,6 +34,7 @@ from ghidra_rpc.server.tools.version_tracking import (
     _normalise_disassembly,
     _create_vt_session,
     _open_vt_programs,
+    _restore_daemon_programs,
 )
 
 
@@ -303,7 +306,7 @@ class TestVtFailureRestoresPrograms:
         import ghidra_rpc.server.tools.version_tracking as vt
         calls = []
         monkeypatch.setattr(vt, "_restore_daemon_programs",
-                            lambda ctx, *names_keys: calls.append(names_keys))
+                            lambda ctx, released: calls.append(released))
         return calls
 
     def _headless_ctx(self, src_df, dst_df):
@@ -332,7 +335,7 @@ class TestVtFailureRestoresPrograms:
             _open_vt_programs(ctx, "a", "b", "vt")
 
         assert src_prog.releases == ["vt"]
-        assert restored == [("a", "b", "/a", "/b")]
+        assert restored == [[("/a", ctx.get_program("a")), ("/b", ctx.get_program("b"))]]
 
     def test_session_creation_failing_releases_both_and_restores(
             self, monkeypatch, restored):
@@ -343,12 +346,39 @@ class TestVtFailureRestoresPrograms:
             monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
         monkeypatch.setitem(sys.modules, "ghidra.feature.vt.api.db", db)
         src, dst = _VtProgram(), _VtProgram()
+        released = [("/a", object()), ("/b", object())]
 
         with pytest.raises(RuntimeError, match="vt failed"):
-            _create_vt_session(object(), "s", src, dst, "vt", "a", "b", "/a", "/b")
+            _create_vt_session(object(), "s", src, dst, "vt", released)
 
         assert src.releases == ["vt"] and dst.releases == ["vt"]
-        assert restored == [("a", "b", "/a", "/b")]
+        assert restored == [released]
+
+
+def test_vt_restore_keeps_analysis_state_and_path(monkeypatch):
+    """Only the program handles are new after version tracking: an unanalyzed
+    binary must not come back marked analyzed."""
+    flatapi = types.ModuleType("ghidra.program.flatapi")
+    flatapi.FlatProgramAPI = lambda program: ("flat", program)
+    for name in ("ghidra", "ghidra.program"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "ghidra.program.flatapi", flatapi)
+
+    def info(name, analyzed):
+        return ProgramInfo(name=name, program="old", flat_api=None, decompiler_pool=None,
+                           metadata={}, analysis_complete=analyzed, file_path=Path("/bin") / name)
+
+    ctx = types.SimpleNamespace(
+        project=MagicMock(), _take_ownership=MagicMock(),
+        _programs_lock=threading.RLock(), programs={})
+    ctx.project.openProgram.return_value.getMetadata.return_value = {"k": "v"}
+
+    _restore_daemon_programs(ctx, [("/a", info("a", False)), ("/b", info("b", True))])
+
+    assert {k: (p.name, p.analysis_complete, p.file_path) for k, p in ctx.programs.items()} == {
+        "/a": ("a", False, Path("/bin/a")), "/b": ("b", True, Path("/bin/b"))}
+    assert ctx.programs["/a"].program is ctx.project.openProgram.return_value
+    assert ctx._take_ownership.call_count == 2
 
 
 # ── goto (GUI-only) ───────────────────────────────────────────────────────────

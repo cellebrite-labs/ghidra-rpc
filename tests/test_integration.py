@@ -2624,6 +2624,25 @@ class TestVersionTracking:
         )
 
 
+    def test_unanalyzed_binary_stays_unanalyzed(self, daemon, tmp_path):
+        """Version tracking reopens both programs; that must not mark one
+        loaded with --no-analyze as analyzed."""
+        import shutil
+
+        copy_path = tmp_path / "vt_unanalyzed"
+        shutil.copy(_TEST_BINARY, copy_path)
+        loaded = rpc(daemon["sock"], "load", {"path": str(copy_path), "analyze": False},
+                     timeout=_LOAD_TIMEOUT)["result"]
+        assert loaded["analysis_complete"] is False
+        rpc(daemon["sock"], "version_track", {
+            "source": daemon["short_name"], "destination": loaded["short_name"], "limit": 1,
+        }, timeout=_LOAD_TIMEOUT)
+        state = {b["path"]: b["analysis_complete"]
+                 for b in rpc(daemon["sock"], "list_binaries")["result"]["binaries"]}
+        assert state[loaded["binary"]] is False
+        assert state[daemon["binary"]] is True
+
+
 # ── DEX / Dalvik (Android) loader behavior ────────────────────────────────────
 
 @pytest.fixture(scope="module")

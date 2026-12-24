@@ -198,7 +198,8 @@ ghidra-rpc/
     │                              the program not to ask "Analyze now?", close() clears the
     │                              duplicate-CodeBrowser "Save Tool Changes?" (fakes; gotcha 14)
     ├── test_tool_helpers.py     — Pure helpers (_normalise_decompiled/_disassembly,
-    │                              _sanitize_signature, _format_hexdump) and the argument
+    │                              _sanitize_signature, _format_hexdump), version tracking's program
+    │                              release/restore, and the argument
     │                              validation write_bytes/assemble/function_diff/decompile_all/
     │                              goto do before resolving a program (no Ghidra needed)
     ├── test_integration.py      — End-to-end integration tests against a real headless

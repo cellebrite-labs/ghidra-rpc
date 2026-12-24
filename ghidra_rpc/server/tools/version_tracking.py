@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import time
 
@@ -25,8 +26,9 @@ def _open_vt_programs(ctx, binary1: str, binary2: str, consumer: str):
     This helper saves and closes the daemon's references, then opens
     fresh writable references with a VT-specific consumer.
 
-    Returns (src_prog, dst_prog, src_name, dst_name, src_key, dst_key).
-    Caller MUST call _restore_daemon_programs() in a finally block.
+    Returns (src_prog, dst_prog, released), where *released* is
+    [(key, ProgramInfo), ...] for source and destination, in that order.
+    Caller MUST pass it to _restore_daemon_programs() in a finally block.
     """
     from ghidra.util.task import TaskMonitor
 
@@ -49,17 +51,12 @@ def _open_vt_programs(ctx, binary1: str, binary2: str, consumer: str):
     ctx.save_program(pi_src)
     ctx.save_program(pi_dst)
 
-    src_name = pi_src.name
-    dst_name = pi_dst.name
-
-    # Find keys in ctx.programs
-    src_key = dst_key = None
+    # Their keys in ctx.programs, to restore them under
     with ctx._programs_lock:
-        for k, v in ctx.programs.items():
-            if v is pi_src:
-                src_key = k
-            if v is pi_dst:
-                dst_key = k
+        released = [
+            (next(k for k, v in ctx.programs.items() if v is pi), pi)
+            for pi in (pi_src, pi_dst)
+        ]
 
     # Dispose decompiler pools before closing
     pi_src.decompiler_pool.dispose()
@@ -69,17 +66,15 @@ def _open_vt_programs(ctx, binary1: str, binary2: str, consumer: str):
     ctx.project.close(pi_src.program)
     ctx.project.close(pi_dst.program)
     with ctx._programs_lock:
-        if src_key:
-            del ctx.programs[src_key]
-        if dst_key:
-            del ctx.programs[dst_key]
+        for key, _ in released:
+            del ctx.programs[key]
 
     # Open fresh references via DomainFile for VT
     root = ctx.project.getProjectData().getRootFolder()
-    src_df = root.getFile(src_name)
-    dst_df = root.getFile(dst_name)
+    src_df = root.getFile(pi_src.name)
+    dst_df = root.getFile(pi_dst.name)
     if src_df is None or dst_df is None:
-        _restore_daemon_programs(ctx, src_name, dst_name, src_key, dst_key)
+        _restore_daemon_programs(ctx, released)
         raise RuntimeError("Could not find program DomainFiles in project")
 
     src_prog = dst_prog = None
@@ -89,14 +84,13 @@ def _open_vt_programs(ctx, binary1: str, binary2: str, consumer: str):
     except Exception:
         if src_prog is not None:
             src_prog.release(consumer)
-        _restore_daemon_programs(ctx, src_name, dst_name, src_key, dst_key)
+        _restore_daemon_programs(ctx, released)
         raise
 
-    return src_prog, dst_prog, src_name, dst_name, src_key, dst_key
+    return src_prog, dst_prog, released
 
 
-def _create_vt_session(ctx, session_name, src_prog, dst_prog, consumer,
-                       src_name, dst_name, src_key, dst_key):
+def _create_vt_session(ctx, session_name, src_prog, dst_prog, consumer, released):
     """Create a VTSessionDB, restoring the daemon's programs if that fails."""
     from ghidra.feature.vt.api.db import VTSessionDB
 
@@ -107,44 +101,39 @@ def _create_vt_session(ctx, session_name, src_prog, dst_prog, consumer,
     except Exception:
         src_prog.release(consumer)
         dst_prog.release(consumer)
-        _restore_daemon_programs(ctx, src_name, dst_name, src_key, dst_key)
+        _restore_daemon_programs(ctx, released)
         raise
 
 
-def _restore_daemon_programs(ctx, src_name, dst_name, src_key, dst_key):
-    """Re-open programs in the daemon context after VT is done."""
+def _restore_daemon_programs(ctx, released):
+    """Re-open programs in the daemon context after VT is done.
+
+    *released* comes from _open_vt_programs().  Only the handles are new:
+    analysis_complete, file_path and the like carry over.
+    """
     from ghidra.program.flatapi import FlatProgramAPI
 
-    from ghidra_rpc.server.context import (
-        DecompilerPool,
-        ProgramInfo,
-        _setup_decompiler,
-    )
+    from ghidra_rpc.server.context import DecompilerPool, _setup_decompiler
 
-    for name, key in [(src_name, src_key), (dst_name, dst_key)]:
-        if not key:
-            continue
+    for key, old in released:
         try:
-            program = ctx.project.openProgram("/", name, False)
+            program = ctx.project.openProgram("/", old.name, False)
             ctx._take_ownership(program)
-            flat_api = FlatProgramAPI(program)
-            pi = ProgramInfo(
-                name=name,
+            pi = dataclasses.replace(
+                old,
                 program=program,
-                flat_api=flat_api,
+                flat_api=FlatProgramAPI(program),
                 decompiler_pool=DecompilerPool(
                     lambda p=program: _setup_decompiler(p), size=2
                 ),
                 metadata=dict(program.getMetadata()),
-                analysis_complete=True,
-                file_path=None,
                 load_time=time.time(),
             )
             with ctx._programs_lock:
                 ctx.programs[key] = pi
-            logger.debug("Restored daemon program: %s -> %s", name, key)
+            logger.debug("Restored daemon program: %s -> %s", old.name, key)
         except Exception:
-            logger.error("Failed to restore program %s", name, exc_info=True)
+            logger.error("Failed to restore program %s", old.name, exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -191,13 +180,11 @@ def _handle_version_track(ctx, args: dict) -> dict:
         )
 
     consumer = "ghidra-rpc-vt"
-    src_prog, dst_prog, src_name, dst_name, src_key, dst_key = \
-        _open_vt_programs(ctx, binary1, binary2, consumer)
+    src_prog, dst_prog, released = _open_vt_programs(ctx, binary1, binary2, consumer)
 
-    session_name = f"ghidra-rpc-vt-{src_name}-vs-{dst_name}"
+    session_name = "ghidra-rpc-vt-" + "-vs-".join(pi.name for _, pi in released)
     vt_session = _create_vt_session(
-        ctx, session_name, src_prog, dst_prog, consumer,
-        src_name, dst_name, src_key, dst_key,
+        ctx, session_name, src_prog, dst_prog, consumer, released,
     )
 
     try:
@@ -322,7 +309,7 @@ def _handle_version_track(ctx, args: dict) -> dict:
         vt_session.release(consumer)
         src_prog.release(consumer)
         dst_prog.release(consumer)
-        _restore_daemon_programs(ctx, src_name, dst_name, src_key, dst_key)
+        _restore_daemon_programs(ctx, released)
 
 
 def _run_single_correlator(
@@ -449,13 +436,12 @@ def _handle_match_function(ctx, args: dict) -> dict:
 
     # Temporarily close and reopen for VT
     consumer = "ghidra-rpc-match"
-    src_prog, dst_prog, src_name, dst_name, src_key, dst_key = \
+    src_prog, dst_prog, released = \
         _open_vt_programs(ctx, source_binary, target_binary, consumer)
 
     session_name = f"ghidra-rpc-match-{func_name}"
     vt_session = _create_vt_session(
-        ctx, session_name, src_prog, dst_prog, consumer,
-        src_name, dst_name, src_key, dst_key,
+        ctx, session_name, src_prog, dst_prog, consumer, released,
     )
 
     try:
@@ -507,7 +493,7 @@ def _handle_match_function(ctx, args: dict) -> dict:
         vt_session.release(consumer)
         src_prog.release(consumer)
         dst_prog.release(consumer)
-        _restore_daemon_programs(ctx, src_name, dst_name, src_key, dst_key)
+        _restore_daemon_programs(ctx, released)
 
 
 def _run_correlator_and_collect(

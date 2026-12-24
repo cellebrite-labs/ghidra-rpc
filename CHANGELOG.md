@@ -39,6 +39,8 @@
   reports `binaries: null`.
 - A socket timeout now says what the daemon is busy with, instead of only
   "timed out".
+- `version-track` and `match-function` no longer mark an unanalyzed binary as
+  analyzed.
 - SKILL.md's ARM Thumb recovery workflow now includes the re-disassembly step.
 - Docs and `--help`: corrected the Ghidra and Java minimums, output shapes, default
   limits, and the `delete-function`, `write-bytes`, `list-labels`, `pcode --high` and
