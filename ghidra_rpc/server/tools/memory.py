@@ -1,4 +1,4 @@
-"""Memory inspection tools: read raw bytes from a program's address space."""
+"""Memory tools: read and write raw bytes, read pointer tables, list segments."""
 
 from __future__ import annotations
 
@@ -285,8 +285,8 @@ def _handle_write_bytes(ctx, args: dict) -> dict:
     a write that overlaps a defined instruction (``MemoryAccessException``,
     "conflicts with instruction"); data bytes write fine. To patch code,
     ``clear_data_range`` over the instruction first, then write, then
-    ``assemble`` to rebuild it -- nothing re-disassembles the region
-    automatically, and ``disassemble`` only reads the listing.
+    ``define_code`` to disassemble the new bytes -- nothing re-disassembles
+    the region automatically.
     """
     from ghidra_rpc.server.context import _parse_address
     from ghidra_rpc.server.tools._common import (

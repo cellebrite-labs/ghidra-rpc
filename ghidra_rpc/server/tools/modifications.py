@@ -1474,8 +1474,8 @@ def _handle_batch_set_comment(ctx, args: dict) -> dict:
 def _handle_delete_function(ctx, args: dict) -> dict:
     """Delete (remove) a function definition from the program.
 
-    Only removes the function record — the underlying bytes are unchanged
-    and the address becomes undefined code.  Use after creating bad stubs
+    Only removes the function record — its instructions and bytes stay in
+    the listing.  Use after creating bad stubs
     (e.g. wrong Thumb parity) or to reset a misidentified function so it
     can be re-created at the correct address.
 

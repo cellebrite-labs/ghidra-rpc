@@ -97,9 +97,9 @@ change, so your edits survive restarts.
   or partial name if unambiguous.
 - **Auto-restart**: If the daemon crashes, commands will try to restart it automatically
   from the saved session. If that fails, you'll get a clear error message.
-- **Write verification**: All write operations (rename, set-comment, set-signature,
-  retype-variable, rename-variable) return a `verified` boolean confirming the change
-  was committed.
+- **Write verification**: Most single-item edits (rename, set-comment, set-signature,
+  retype-variable, rename-variable, …) return a `verified` boolean from reading the
+  change back.
 - **Auto-save**: Every write operation saves to the project database on disk
   automatically. Changes survive daemon restarts and are visible when you reopen the
   project in the Ghidra GUI.

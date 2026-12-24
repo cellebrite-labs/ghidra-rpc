@@ -26,7 +26,7 @@ Developed by Guy Rutenberg at **[Cellebrite Labs](https://github.com/cellebrite-
 ## Quick Start
 
 ```bash
-# Prerequisites: Ghidra 11+, Python 3.11+, Java 17+, uv
+# Prerequisites: Ghidra 11.2+, the JDK it needs (21 for 12.0/12.1, 25 for 12.2), Python 3.11+, uv
 export GHIDRA_INSTALL_DIR=/opt/ghidra_12.0
 uv tool install /path/to/ghidra-rpc
 ```

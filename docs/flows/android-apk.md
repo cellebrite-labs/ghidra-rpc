@@ -107,10 +107,12 @@ ghidra-rpc symbols app.apk "Lcom/example/Foo;"   # gives the strings:: label add
 ghidra-rpc xrefs-to app.apk <strings::-label-address>
 ```
 
-Note that even with the correct address, DEX `xrefs-to` on a class/string
-typically shows only the `string_id`/`type_id` **table** reference, not the
-actual `new-instance` / `const-class` / `invoke-*` bytecode call sites — Ghidra's
-Dalvik analyzer does not build references from those.
+Even with the correct address, coverage is partial. Many strings show only the
+`string_id` **table** reference (`from_function: null`); in one sample app about a
+third also had references from the code that loads them. Class descriptors
+(`Lcom/example/Foo;`) typically show only table references. So an empty or
+table-only result doesn't prove a string or class is unused: confirm with
+`search-decompiled`.
 
 **`xrefs-to` on a *method* works correctly for callers in the same dex file.**
 Ghidra's Dalvik analyzer does resolve `invoke-*` bytecode to the real caller

@@ -2,10 +2,12 @@
 
 ## Prerequisites
 
-1. **Ghidra** (11.0+): Download from [ghidra-sre.org](https://ghidra-sre.org/), unzip somewhere.
+1. **Ghidra** (11.2+, the oldest PyGhidra accepts; tested with 12.x): Download from [ghidra-sre.org](https://ghidra-sre.org/), unzip somewhere.
 2. **Python 3.11+**: Check with `python3 --version`.
 3. **uv**: Install with `curl -LsSf https://astral.sh/uv/install.sh | sh`.
-4. **Java 17+**: Required by Ghidra. Check with `java --version`.
+4. **A JDK**: the version depends on Ghidra: 21+ for 12.0 and 12.1, 25+ for 12.2. For other
+   releases see `application.java.min` in `<ghidra>/Ghidra/application.properties`. Check
+   yours with `java --version`.
 
 ## Set GHIDRA_INSTALL_DIR
 
@@ -38,7 +40,7 @@ The same `uv tool install` command works on Windows with a Windows path.
 
 ## Windows Notes
 
-Prerequisites are the same as on Unix: Ghidra 11+, Python 3.11+, Java 17+, uv.
+Prerequisites are the same as on Unix (see above).
 A few things differ.
 
 **GUI mode works, including `goto`** — verified end-to-end on a real Windows

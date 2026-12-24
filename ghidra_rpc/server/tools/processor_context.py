@@ -8,8 +8,8 @@ Key use-case (ARM firmware):
     get-processor-context binary 0x03288100 --register TMode
     set-processor-context binary 0x03288100 TMode 1 --end 0x032883ff
 
-After setting the context, re-disassemble the range and re-create the
-function at the correct (even) entry address.
+After setting the context, disassemble the range with define-code and
+re-create the function at the correct (even) entry address.
 """
 
 from __future__ import annotations

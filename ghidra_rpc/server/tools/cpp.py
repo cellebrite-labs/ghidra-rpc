@@ -1,7 +1,7 @@
 """C++ reverse-engineering helpers: vtable listing (and, later, RTTI).
 
 These build on the pointer-reading primitive in ``memory.py`` and the address
-resolution in ``xrefs.py`` to turn the mechanical parts of C++ analysis
+resolution in ``_common.py`` to turn the mechanical parts of C++ analysis
 (walking a vtable, resolving slots to methods) into single commands.
 """
 

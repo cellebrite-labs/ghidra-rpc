@@ -40,8 +40,8 @@ def _handle_basic_blocks(ctx, args: dict) -> dict:
                         instructions -- number of instructions in block
                         successors   -- list of {address, type} edges
                         predecessors -- list of predecessor start addresses
-        num_blocks -- total basic blocks in function
-        edges      -- total edge count
+        num_blocks -- number of blocks returned (capped by ``limit``)
+        edges      -- number of successor edges of the returned blocks
     """
     binary    = args.get("binary", "")
     func_name = args.get("func", "")

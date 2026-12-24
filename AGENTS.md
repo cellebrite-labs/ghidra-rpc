@@ -96,8 +96,7 @@ ghidra-rpc/
 │           │                     _maybe_swing, _commit (swing + invalidate + save),
 │           │                     _decompile / _decompile_high, _find_function,
 │           │                     _resolve_address, _resolve_data_type,
-│           │                     _resolve_namespace, _comment_types (re-exported
-│           │                     from modifications/decompiler/xrefs); undefined-code
+│           │                     _resolve_namespace, _comment_types; undefined-code
 │           │                     helpers _no_code_warning, _define_code,
 │           │                     _fixup_function_bodies, _non_executable_block,
 │           │                     _disassembly_failure
@@ -275,8 +274,13 @@ User Terminal                      Background Process (same machine)
    ```
    `_optional_args()` drops only `None` and `""` (unset options), so `0`/`False`
    values are still sent.
-   Long sweeps (`decompile-all`, `search-decompiled`) pass `socket_timeout=True`,
-   which adds `--socket-timeout` and hands it to `_rpc_command` instead of the args.
+   Long sweeps (`decompile-all`, `search-decompiled`, `version-track`,
+   `match-function`) pass `socket_timeout=True`, which adds `--socket-timeout` and
+   hands it to `_rpc_command` instead of the args.
+6. Update the docs in the same change: the command's row in `SKILL.md` (every option
+   and the output keys; also the write-operations list if it writes, and the "Result
+   limits" paragraph if it has a `--limit`), the Project Layout above, and
+   `CHANGELOG.md`.
 
 ### Write Operations (Transactions + Save)
 

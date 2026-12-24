@@ -15,7 +15,7 @@ A user using the ghidra-rpc skill submitted a feedback report at `$1`.
 2. **Fix bugs first.** For each bug:
    - Read the relevant source files to understand the current behavior
    - Implement the fix
-   - Run `python -m pytest tests/test_protocol.py tests/test_client.py -v` to verify nothing is broken
+   - Run `python -m pytest -q --ignore=tests/test_integration.py` to verify nothing is broken
    - Commit with a clear message referencing the bug
 
 3. **Implement reasonable features.** For each feature marked "fix now":
@@ -24,10 +24,9 @@ A user using the ghidra-rpc skill submitted a feedback report at `$1`.
    - Run tests
    - Commit
 
-4. **Update TODO.md:**
-   - Add items marked "add to TODO" under `## Open Features` with a date reference
-   - Move fixed bugs to `## Fixed Bugs (history)` with the next sequential number
-   - Verify the `## Verified Working` table is still accurate
+4. **Update TODO.md** (a local file, not in git):
+   - Add items marked "add to TODO" under a heading naming the report and its date
+   - Remove items that are now done
 
 5. **Update documentation:**
    - **SKILL.md** — update command reference tables, FAQ, and behavior descriptions
@@ -41,19 +40,20 @@ A user using the ghidra-rpc skill submitted a feedback report at `$1`.
 ## Key files to check
 
 - `ghidra_rpc/server/tools/modifications.py` — write operations, transactions
-- `ghidra_rpc/server/tools/decompiler.py` — decompilation, function resolution
+- `ghidra_rpc/server/tools/_common.py` — transactions, `_commit`, function/address/type resolution
+- `ghidra_rpc/server/tools/decompiler.py` — decompile, search-decompiled
 - `ghidra_rpc/server/main.py` — request dispatch, handler registry
-- `ghidra_rpc/cli.py` — CLI commands, `_rpc_command` helper
+- `ghidra_rpc/cli.py` — CLI commands (`@_daemon_command`), `_rpc_command` helper
 - `ghidra_rpc/client.py` — socket transport, timeout handling
 - `AGENTS.md` — developer guide
 - `SKILL.md` — user-facing skill prompt
-- `TODO.md` — issue tracker
+- `TODO.md` — local list of deferred items
 
 ## Guidelines
 
 - Follow the existing code patterns described in AGENTS.md
 - All Ghidra mutations need transactions (`ghidra_transaction` context manager)
 - Never import `ghidra.*` at module level — import inside handler functions
-- Every write response should include a `verified` boolean
+- Single-item edits should return a `verified` boolean read back after the write
 - CLI should emit a stderr warning when `verified` is false
 - The report was generated according to the feedback format defined in SKILL.md

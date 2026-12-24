@@ -668,10 +668,9 @@ def binary_metadata():
 def decompile(func: str, timeout: int):
     """Decompile a function to pseudo-C.
 
-    If decompile returns bad-instruction warnings, try `pcode --high` as a
-    fallback: the P-code engine re-decodes bytes from the function object's
-    context and often succeeds where the listing-level decompiler fails
-    (e.g. for ARM Thumb regions that auto-analysis mis-classified).
+    Bad-instruction warnings mean the bytes don't decode in the current
+    processor mode, or aren't code.  On ARM, check TMode with
+    get-processor-context and fix it with set-processor-context.
     """
     return {"func": func, "timeout": timeout}
 
@@ -952,10 +951,10 @@ def write_bytes(address: str, hex_data: str):
 
     Writing over a disassembled instruction is rejected. To patch code,
     run 'clear-data-range' over the instruction first, then write, then
-    'assemble' to rebuild the instruction ('disassemble' only reads the
-    listing; nothing re-disassembles the region automatically). Bytes
-    that are not part of an instruction (data, strings, .bss) can be
-    written directly.
+    'define-code' to disassemble the new bytes (nothing re-disassembles
+    the region automatically). 'assemble' patches from instruction text
+    instead. Bytes that are not part of an instruction (data, strings,
+    .bss) can be written directly.
     """
     return {"address": address, "hex": hex_data}
 
@@ -1472,9 +1471,10 @@ def list_labels(address: str, end_addr: str, limit: int):
     With --end: shows the primary symbol at each labeled address in
     [ADDRESS, END] (inclusive), up to --limit results.
 
-    Includes USER_DEFINED, ANALYSIS (auto-generated DAT_/FUN_), and IMPORTED
-    symbols. Useful for checking what labels exist before calling rename-symbol
-    or create-label.
+    Auto-generated names have source DEFAULT. Except for functions (FUN_),
+    they are not stored symbols: DAT_, LAB_, ... show up at a single ADDRESS
+    but not in a range. Useful for checking what labels exist before calling
+    rename-symbol or create-label.
     """
     return {"address": address, "limit": limit, **_optional_args(end=end_addr)}
 
@@ -1793,8 +1793,8 @@ def function_diff(binary1: str, func1: str, binary2: str, func2: str,
 def delete_function(target: str):
     """Delete (remove) a function definition from the program.
 
-    Only removes the function record — the underlying bytes are unchanged
-    and the address becomes undefined code.  Useful after creating bad stubs
+    Only removes the function record — its instructions and bytes stay in
+    the listing.  Useful after creating bad stubs
     (e.g. wrong Thumb parity) so the function can be re-created at the
     correct address.
 
@@ -1903,7 +1903,7 @@ def set_processor_context(address: str, register: str, value: int, end_addr: str
     ARM Thumb recovery workflow:
       1. clear-data-range         binary 0x03288100 0x032883ff
       2. set-processor-context    binary 0x03288100 TMode 1 --end 0x032883ff
-      3. disassemble              binary 0x03288100 --count 40
+      3. define-code              binary 0x03288100 --end 0x032883ff
       4. create-function          binary 0x03288100
     """
     return {"address": address, "register": register, "value": value,

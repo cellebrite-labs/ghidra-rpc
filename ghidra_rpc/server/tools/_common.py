@@ -4,8 +4,7 @@ types from user input.
 
 Like every tool module, nothing here imports ``ghidra.*`` at module level
 (the JVM may not be running yet); the Ghidra imports live inside the
-functions.  The old import locations (``modifications``, ``decompiler``,
-``xrefs``) re-export these names.
+functions.
 """
 
 from __future__ import annotations

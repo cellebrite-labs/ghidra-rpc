@@ -40,6 +40,9 @@
 - A socket timeout now says what the daemon is busy with, instead of only
   "timed out".
 - SKILL.md's ARM Thumb recovery workflow now includes the re-disassembly step.
+- Docs and `--help`: corrected the Ghidra and Java minimums, output shapes, default
+  limits, and the `delete-function`, `write-bytes`, `list-labels`, `pcode --high` and
+  `set-processor-context` descriptions.
 
 ## [0.3.0] - 2026-11-02
 

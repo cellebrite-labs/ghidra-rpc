@@ -38,7 +38,8 @@ The output includes:
 - **`unmatched_source`**: Functions in v1 with no match in v2 (possibly removed).
 - **`unmatched_destination`**: Functions in v2 with no match in v1 (possibly added).
 - **`summary`**: Coverage stats — `source_functions_total`, `source_functions_matched`,
-  `changed_functions`, `identical_functions`, `destination_functions_unmatched`.
+  `source_functions_unmatched`, `changed_functions`, `identical_functions`,
+  `destination_functions_unmatched`, `bsim_used`, `correlators_run`.
 
 Options:
 - `--changed-only` — only return matched pairs where similarity < 1.0.

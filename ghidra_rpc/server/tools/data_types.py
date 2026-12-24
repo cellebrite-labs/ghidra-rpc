@@ -1,10 +1,13 @@
 """Data-type authoring and bulk range tools.
 
-Provides commands for creating composite types and operating on address ranges:
-  create_struct        — build a StructureDataType in the program's DTM
-  clear_data_range     — clear all code/data units in a byte range
+Provides commands for authoring types and operating on address ranges:
+  create_struct, create_union, create_enum — build a type in the program's DTM
+  modify_struct, modify_enum               — edit an existing type
+  list_data_types                          — enumerate types in the DTM
+  set_equate, list_equates                 — named constants on operands
+  clear_data_range      — clear all code/data units in a byte range
   apply_data_type_range — stamp a type repeatedly across a range
-  list_labels          — enumerate symbols/labels in an address range
+  list_labels           — enumerate symbols/labels in an address range
 """
 
 from __future__ import annotations
@@ -426,8 +429,9 @@ def _handle_list_labels(ctx, args: dict) -> dict:
 
     The ``source`` field indicates where the symbol came from:
       USER_DEFINED — set explicitly by the user
-      ANALYSIS     — created by auto-analysis (e.g. DAT_, FUN_, off_…)
-      DEFAULT      — Ghidra's fallback name, not stored
+      ANALYSIS     — created by auto-analysis
+      DEFAULT      — auto-generated name; functions (FUN_) are stored, but
+                     DAT_/LAB_/s_… are not, so a range query omits them
       IMPORTED     — from debug info or imports table
     """
     binary      = args.get("binary", "")

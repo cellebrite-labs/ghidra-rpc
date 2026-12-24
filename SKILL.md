@@ -21,6 +21,8 @@ outputs JSON to stdout.
 ```bash
 cd <skill-dir> && uv run ghidra-rpc <command> ...
 ```
+After that `cd`, relative paths resolve against the skill directory, so pass **absolute
+paths** to `load`, `--project` and `--json-file`.
 
 ## Prerequisites Check
 
@@ -63,11 +65,20 @@ Every command except `list-instances` and `stop --all` accepts `--project <path>
 All output is JSON. Exit code 0 = success, nonzero = error.
 Examples below omit the `cd <skill-dir> && uv run` prefix.
 
+**Result limits.** Listing commands stop at a default `--limit`: `symbols` 25; `xrefs-to`,
+`xrefs-from` and `search-decompiled` 50; `strings`, `find-bytes` and `list-labels` 100;
+`relocations`, `list-bookmarks`, `list-data-types`, `list-equates` and `functions-by-tag`
+200; `basic-blocks`, `list-namespaces` and `version-track` 500; `pcode` 1000 ops. Most
+report `total` or `truncated`; `version-track`'s `summary` counts everything, not just the
+returned matches. `xrefs-to`, `xrefs-from`, `strings`, `basic-blocks` and
+`list-namespaces` do not: when their `count` (`num_blocks`) equals the limit, assume the
+list was cut and rerun with a higher `--limit`.
+
 ### Project Management
 
 | Command | Description | Example |
 |---------|-------------|---------|
-| `ghidra-rpc start --project <gpr> [--headless] [--detach] [--ghidra-install-dir DIR]` | Start daemon (blocking by default; `--detach` backgrounds it) | `ghidra-rpc start -p /tmp/re.gpr --headless --detach` |
+| `ghidra-rpc start --project <gpr> [--headless] [--detach] [--timeout SECS] [--ghidra-install-dir DIR]` | Start daemon (blocking by default; `--detach` backgrounds it) | `ghidra-rpc start -p /tmp/re.gpr --headless --detach` |
 | `ghidra-rpc stop --project <gpr>` | Stop the daemon (returns once it has saved and shut down) | `ghidra-rpc stop -p /tmp/re.gpr` |
 | `ghidra-rpc status --project <gpr>` | Check if daemon is running | `ghidra-rpc status -p /tmp/re.gpr` |
 | `ghidra-rpc list-instances [--all]` | List running daemons and their projects (`--all` also lists registered-but-dead ones); use it to find the `--project` of a daemon that is already up | `ghidra-rpc list-instances` |
@@ -140,7 +151,7 @@ Commands sent meanwhile wait for the load to finish; if one gives up first, its
 
 | Command | Description | Output shape |
 |---------|-------------|--------------|
-| `ghidra-rpc functions <binary> [--offset N] [--limit N] [--address-min ADDR] [--address-max ADDR] [--with-body]` | List functions (paginated); `--address-min/max` for server-side range filter; `--with-body` adds body range fields and `has_code` (false for a function whose entry was never disassembled) | `{functions: [{name, address, signature[, body_min, body_max, body_size, has_code]}], count, total, offset}` |
+| `ghidra-rpc functions <binary> [--offset N] [--limit N] [--address-min ADDR] [--address-max ADDR] [--with-body]` | List functions (paginated), without externals and thunks (`metadata`'s `num_functions` counts those too); `--address-min/max` for server-side range filter; `--with-body` adds body range fields and `has_code` (false for a function whose entry was never disassembled) | `{functions: [{name, address, signature[, body_min, body_max, body_size, has_code]}], count, total, offset}` |
 | `ghidra-rpc imports <binary>` | List imports | `{imports: [{name, address, library}], count}` |
 | `ghidra-rpc exports <binary>` | List exports | `{exports: [{name, address}], count}` |
 | `ghidra-rpc relocations <binary> [--address ADDR] [--limit N]` | List relocation table entries | `{relocations: [{address, type, symbol, bytes, status}], count, total}` |
@@ -150,8 +161,8 @@ Commands sent meanwhile wait for the load to finish; if one gives up first, its
 
 | Command | Description | Output shape |
 |---------|-------------|--------------|
-| `ghidra-rpc decompile <binary> <func> [--timeout SECS]` | Decompile to pseudo-C (default **120 s**) | `{name, address, signature, c_code}` |
-| `ghidra-rpc basic-blocks <binary> <func> [--limit N]` | Get basic blocks (CFG) of a function | `{name, address, blocks:[{start,end,size,instructions,successors,predecessors}], num_blocks, edges}` |
+| `ghidra-rpc decompile <binary> <func> [--timeout SECS]` | Decompile to pseudo-C (default **120 s**). A failed or timed-out decompile still has `ok: true`, with `c_code: null` and an `error` | `{name, address, signature, c_code[, error][, warning]}` |
+| `ghidra-rpc basic-blocks <binary> <func> [--limit N]` | Get basic blocks (CFG) of a function; `num_blocks` and `edges` count only the returned blocks | `{name, address, blocks:[{start,end,size,instructions,successors,predecessors}], num_blocks, edges}` |
 | `ghidra-rpc pcode <binary> <func> [--high] [--timeout SECS] [--limit N]` | Get P-code (Ghidra IR); raw or high SSA form (--high) | `{name, address, mode, ops:[{address,seq,opcode,output,inputs}], count, truncated}` |
 | `ghidra-rpc search-decompiled <binary> <regex> [--class NAME] [--case-sensitive] [--limit N] [--max-scan N] [--address-min ADDR] [--address-max ADDR] [--timeout SECS] [--socket-timeout SECS]` | Regex-search decompiled C across many functions in one call (skips one-RPC-per-function `decompile`+grep loops) | `{matches:[{function,address,matching_lines:[{line,text}]}], count, functions_searched, functions_total, truncated, scanned_range:{min,max}, next_unscanned_address}` |
 
@@ -189,12 +200,16 @@ query pasted straight from `strings` output (real spaces) still finds the corres
 label even though Ghidra auto-generates labels from string content by turning each space
 into `_` (and leaving every other character, including non-ASCII/CJK text, untouched).
 
+Names Ghidra generates on the fly (`DAT_...`, `LAB_...`, `s_...`) are not stored symbols, so
+`symbols` never finds them (`FUN_...` names it does). Look those up by address with
+`list-labels <binary> <address>`.
+
 ### Cross-References
 
 | Command | Description | Output shape |
 |---------|-------------|--------------|
 | `ghidra-rpc xrefs-to <binary> <target> [--limit N] [--all-binaries]` | Who references this? | `{xrefs: [{from_address, from_function, type}], count}` |
-| `ghidra-rpc xrefs-from <binary> <target> [--limit N] [--no-stack]` | What does this reference? A function (name or entry address) scans its whole body; any other address or label lists only its own references. `--no-stack` hides `Stack[-0x...]` entries | `{xrefs: [{to_address, to_function, type}], count}` |
+| `ghidra-rpc xrefs-from <binary> <target> [--limit N] [--no-stack]` | What does this reference? A function (name or entry address) scans its whole body; any other address or label lists only its own references. `--no-stack` hides `Stack[-0x...]` entries | `{xrefs: [{from_address, to_address, to_function, type}], count}` |
 
 Ghidra's reference manager is per-binary: a call whose caller and target live in two
 *different* loaded binaries is invisible to a single-binary `xrefs-to` lookup (most
@@ -215,8 +230,8 @@ which binary it came from.
 
 | Command | Description | Output shape |
 |---------|-------------|--------------|
-| `ghidra-rpc memory-map <binary>` | List all memory segments (name, address range, size, rwx flags, type) | `{segments: [{name, start, end, size, read, write, execute, initialized, type, source_name}], count}` |
-| `ghidra-rpc write-bytes <binary> <address> <hex>` | Write raw bytes (max 4096) to an address. Fails over a disassembled instruction — `clear-data-range` it first, then `assemble` to rebuild the instruction (`disassemble` only reads); data bytes write directly | `{address, length, hex, verified}` |
+| `ghidra-rpc memory-map <binary>` | List all memory segments (name, address range, size, rwx flags, type) | `{segments: [{name, start, end, size, read, write, execute, volatile, initialized, type, source_name}], count}` |
+| `ghidra-rpc write-bytes <binary> <address> <hex>` | Write raw bytes (max 4096) to an address. Fails over a disassembled instruction — `clear-data-range` it first, write, then `define-code` to disassemble the new bytes (or use `assemble` instead of writing bytes); data bytes write directly | `{address, length, hex, verified}` |
 | `ghidra-rpc read-bytes <binary> <address> <length>` | Read raw bytes; LENGTH accepts decimal or `0x` hex | `{address, length, hex, hexdump}` |
 | `ghidra-rpc read-pointers <binary> <address> <count> [--pointer-size N]` | Read COUNT pointers and resolve each to its symbol (vtables, import/jump tables, RTTI arrays) | `{address, count, pointer_size, endian, pointers:[{index, offset, slot_address, value, target_address, target_name, target_kind}]}` |
 | `ghidra-rpc list-vtable <binary> <address> [--count N] [--pointer-size N]` | Dump a C++ vtable's slots as resolved methods; ADDRESS may be a symbol name. Without `--count`, stops at the next vftable symbol / first non-function pointer (see `stopped_reason`) | `{vtable_address, symbol, count, pointer_size, stopped_reason, slots:[{index, offset, slot_address, target_address, target_name, target_kind}]}` |
@@ -229,7 +244,7 @@ which binary it came from.
 | Command | Description | Output shape |
 |---------|-------------|--------------|
 | `ghidra-rpc create-function <binary> <address> [--name NAME]` | Create a function at an address (auto-detects body from flow). Undefined bytes at the address are disassembled first (`disassembled` counts the instructions); bytes that don't decode, or sit in a non-executable block, are an error | `{name, address, size, body, disassembled}` |
-| `ghidra-rpc delete-function <binary> <target>` | Remove a function definition (bytes unchanged; address reverts to undefined) | `{address, name, deleted}` |
+| `ghidra-rpc delete-function <binary> <target>` | Remove a function definition (its instructions and bytes stay in the listing) | `{address, name, deleted}` |
 | `ghidra-rpc rename-function <binary> <target> <new_name> [--namespace NS]` | Rename function; `--namespace` moves it into a namespace | `{address, old_name, new_name, verified[, old_namespace, new_namespace]}` |
 | `ghidra-rpc rename-symbol <binary> <address> <new_name> [--create]` | Rename symbol; `--create` makes a new label if none exists | `{address, old_name, new_name, created, verified}` |
 | `ghidra-rpc create-label <binary> <address> <name>` | Create-or-rename a label at any address (upsert) | `{address, name, old_name, action, created, verified}` |
@@ -314,8 +329,8 @@ and track analysis progress.
 | `ghidra-rpc create-union <binary> <name> TYPE FIELD [TYPE FIELD ...] [--if-not-exists\|--or-replace]` | Create a named union; all fields share offset 0 | `{name, path, size, fields:[...], already_existed}` |
 | `ghidra-rpc modify-struct <binary> <struct_name> --field-offset N\|--field-name NAME [--new-type TYPE] [--new-name NAME] [--new-comment TEXT]` | Retype, rename, or re-comment a struct field (`--field-offset` is decimal) | `{name, path, size, fields:[...], modified_field:{...}}` |
 | `ghidra-rpc clear-data-range <binary> <start> <end>` | Reset inclusive byte range to undefined | `{start, end, cleared}` |
-| `ghidra-rpc apply-data-type-range <binary> <start> <end> <type> [--clear]` | Stamp a type repeatedly across an inclusive range; `--clear` clears the region atomically before stamping | `{start, end, data_type, type_size, applied_count, cleared}` |
-| `ghidra-rpc list-labels <binary> <address> [--end ADDR] [--limit N]` | List symbols at an address or in a range, including data type at each location | `{labels:[{address,name,type,source,is_primary,data_type,data_length}], count, total}` |
+| `ghidra-rpc apply-data-type-range <binary> <start> <end> <type> [--clear]` | Stamp a type repeatedly across an inclusive range; `--clear` clears the region atomically before stamping | `{start, end, data_type, type_size, applied_count, cleared[, errors]}` |
+| `ghidra-rpc list-labels <binary> <address> [--end ADDR] [--limit N]` | List symbols at an address or in a range, including data type at each location. With `--end`, only stored primary symbols (no auto-generated `DAT_`/`LAB_` names) | `{labels:[{address,name,type,source,is_primary,data_type,data_length}], count, total}` |
 | `ghidra-rpc create-enum <binary> <name> NAME VAL [NAME VAL ...] [--size 1\|2\|4\|8] [--if-not-exists\|--or-replace]` | Create a named enum in the DTM | `{name, path, size, values:[{name,value}], already_existed}` |
 | `ghidra-rpc modify-enum <binary> <name> [--add NAME:VAL ...] [--remove NAME ...]` | Add/remove individual entries from an existing enum | `{name, path, size, values:[{name,value}]}` |
 | `ghidra-rpc set-equate <binary> <addr> <equate_name> <value> [--operand-index N] [--enum-path PATH]` | Attach a named scalar constant to an instruction operand; auto-links to enum if found | `{address, operand_index, equate_name, value, enum_linked, verified}` |
@@ -326,8 +341,8 @@ and track analysis progress.
 
 | Command | Description | Output shape |
 |---------|-------------|--------------|
-| `ghidra-rpc version-track <old> <new> [--changed-only] [--limit N] [--min-similarity F] [--include-data] [--socket-timeout SECS]` | Match functions between two versions; find what changed. Results deduplicated per source function. | `{matched:[{source_name,destination_name,similarity,confidence,correlator}], unmatched_source, unmatched_destination, summary:{source_functions_total, changed_functions, identical_functions, ...}}` |
-| `ghidra-rpc function-diff <bin1> <func1> <bin2> <func2> [--mode decompile\|disassembly] [--timeout SECS]` | Unified diff of a function between two versions; normalises auto-generated names (`FUN_*`, `DAT_*`, `local_*`, `param_*`) to suppress relocation noise | `{is_identical, diff, raw_code1, raw_code2, func1_address, func2_address}` |
+| `ghidra-rpc version-track <old> <new> [--changed-only] [--limit N] [--min-similarity F] [--include-data] [--socket-timeout SECS]` | Match functions between two versions; find what changed. Results deduplicated per source function. | `{matched:[{source_name,source_address,destination_name,destination_address,similarity,confidence,type,status,correlator}], unmatched_source, unmatched_destination, summary:{source_functions_total, changed_functions, identical_functions, ...}}` |
+| `ghidra-rpc function-diff <bin1> <func1> <bin2> <func2> [--mode decompile\|disassembly] [--timeout SECS]` | Unified diff of a function between two versions; normalises auto-generated names (`FUN_*`, `DAT_*`, `local_*`, `param_*`) to suppress relocation noise | `{binary1, func1, func1_address, binary2, func2, func2_address, mode, is_identical, diff, raw_code1, raw_code2}` |
 | `ghidra-rpc match-function <bin1> <func> <bin2> [--threshold F] [--socket-timeout SECS]` | Find best match for a function in another binary using BSim + correlators | `{source:{name,address}, candidates:[{name,address,similarity,confidence,correlator}], count}` |
 | `ghidra-rpc decompile-all <binary> [--limit N] [--offset N] [--timeout SECS] [--socket-timeout SECS]` | Bulk decompile all functions; for export and external diff tools | `{functions:[{name,address,signature,c_code}], count, total, offset, errors}` |
 
@@ -526,22 +541,16 @@ a fresh headless session instead of requiring a prior `start`.
 **Decompiler timeout on certain functions**: Some functions trigger expensive
 decompiler analysis paths and time out even with simple assembly. Use
 `decompile --timeout 300` (or higher) for stubborn functions. The default timeout
-is **120 s**. The
-`retype-variable` and `rename-variable` commands also accept `--timeout` since it
-triggers an internal decompilation pass.
+is **120 s** for `decompile` and **60 s** for the other commands that decompile
+(`retype-variable`, `rename-variable`, `batch-edit-variable`, `pcode --high`,
+`function-diff`, and per function in `decompile-all` and `search-decompiled`).
 
-**`decompile` returns bad-instruction warnings — use `pcode --high` as fallback**:
-When `decompile` produces output like *"Bad instruction data"* or fails to decode
-a function body (common on ARM Thumb code in regions that auto-analysis
-mis-classified as data), try `pcode --high` instead:
-```bash
-ghidra-rpc pcode binary 0x03288102 --high
-```
-The P-code engine re-decodes bytes from the *function object's* context rather
-than from the listing-level disassembler, so it often succeeds where `decompile`
-fails. High P-code also reveals all CALL / CALLIND / BRANCHIND targets and data
-flow, making it useful for tracing arguments even without valid decompilation.
-Fix the root cause with `set-processor-context` (see below).
+**`decompile` returns bad-instruction warnings**:
+Output like *"Bad instruction data"* or `halt_baddata()` means the bytes don't decode in
+the current processor mode, or aren't code. `pcode --high` is no way around it: it runs the
+same decompile and stops at the same place. On ARM the usual cause is Thumb code decoded
+as ARM; fix it with `set-processor-context` (see below). Otherwise check the bytes with
+`disassemble` and `read-bytes`.
 
 **`disassemble` starts from the wrong address**:
 If `disassemble` is called in the middle of an instruction, the listing starts at

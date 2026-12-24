@@ -255,7 +255,9 @@ decompilation pass — not used here.
 - **Raw P-code** (`Instruction.getPcode()`): one-to-one with machine instructions.
   Fast, no decompiler dependency.
 - **High P-code** (`HighFunction.getPcodeOps()`): SSA form with resolved variable
-  names and data types. Requires a decompilation pass (60 s default timeout).
+  names and data types. Requires a decompilation pass (60 s default timeout): the
+  same `decompileFunction` call as `decompile`, so it fails or truncates on the same
+  functions.
 
 ### 14. Function tags vs bookmarks
 Both are annotation mechanisms. **Tags** attach to functions (classification) while
