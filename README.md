@@ -10,7 +10,7 @@ capabilities through a CLI that returns structured JSON. Any AI coding assistant
 that can run shell commands (pi, Claude Code, Cursor, etc.) can drive a full RE
 session by issuing commands and reasoning over the results.
 
-Developed at **[Cellebrite Labs](https://github.com/cellebrite-labs)**.
+Developed by Guy Rutenberg at **[Cellebrite Labs](https://github.com/cellebrite-labs)**.
 
 ## What the AI Can Do
 
