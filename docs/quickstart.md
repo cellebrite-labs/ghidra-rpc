@@ -85,9 +85,10 @@ ghidra-rpc set-comment ls 0x00401234 --comment "Parses CLI arguments" --type pre
 ghidra-rpc stop
 ```
 
-Or just Ctrl+C the daemon terminal. All programs are saved automatically on clean
-shutdown. Write operations (rename, set-comment, etc.) also auto-save after each
-change, so your edits survive restarts.
+Or press Ctrl+C in the daemon terminal. Both wait for a running command to wind down,
+save all programs and shut down; a second Ctrl+C skips the wait. Write operations
+(rename, set-comment, etc.) also auto-save after each change, so your edits survive
+restarts.
 
 ## Tips
 

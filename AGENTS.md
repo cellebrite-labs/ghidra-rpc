@@ -43,7 +43,8 @@ ghidra-rpc/
 │   │                       skips list_binaries while busy
 │   ├── client.py         — Local transport client (send_request, auto-restart logic;
 │   │                       UNBOUNDED_COMMANDS = load/analyze wait with no timeout)
-│   ├── daemon.py         — Daemon lifecycle (start_blocking, start_background,
+│   ├── daemon.py         — Daemon lifecycle (start_blocking — which takes SIGINT
+│   │                       back from the JVM via _restore_sigint — start_background,
 │   │                       stop_daemon, is_running, default_start_timeout —
 │   │                       180 s GUI / 60 s headless, shared by start, restart
 │   │                       and auto-restart). stop_daemon(wait=STOP_TIMEOUT) =

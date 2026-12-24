@@ -213,7 +213,7 @@ def run_server(session: Session, ctx: Any) -> None:
     try:
         try:
             serve_while(lambda: not shutdown_event.is_set())
-        except KeyboardInterrupt:
+        except KeyboardInterrupt:  # a second Ctrl+C skips the wait below
             logger.info("Interrupted; shutting down.")
         shutdown_event.set()
 

@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -17,6 +21,7 @@ from ghidra_rpc.client import (
     _derive_socket_timeout,
 )
 from ghidra_rpc import transport
+from ghidra_rpc.daemon import is_running
 from ghidra_rpc.timeouts import DEFAULT_DECOMPILE_TIMEOUT, DOUBLE_DECOMPILE_COMMANDS
 
 
@@ -312,3 +317,67 @@ class TestStopWait:
     def test_request_stop_when_not_running(self, tmp_path):
         from ghidra_rpc import daemon
         assert daemon.request_stop(tmp_path / "missing.sock") is None
+
+
+# Stands in for Ghidra startup: like the JVM, it replaces the SIGINT handler
+# behind Python's back.
+_SIGINT_DAEMON = """
+import ctypes, sys, types
+from pathlib import Path
+from ghidra_rpc import daemon, session as session_mod
+from ghidra_rpc.server import launcher
+
+class Ctx:
+    def close(self):
+        print("closed", flush=True)
+
+def create(session):
+    ctypes.CDLL(None).signal(2, 0)   # SIGINT -> SIG_DFL: exit at once
+    return Ctx()
+
+launcher.create_headless_context = create
+root = Path(sys.argv[1])
+daemon.start_blocking(session_mod.Session(
+    mode="headless", project_gpr=root / "p.gpr", socket_path=root / "d.sock"))
+print("returned", flush=True)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+class TestCtrlC:
+    @pytest.fixture
+    def spawn(self, short_tmp_path):
+        procs = []
+
+        def start(**kwargs):
+            env = {**os.environ, "GHIDRA_RPC_STATE_DIR": str(short_tmp_path / "state")}
+            proc = subprocess.Popen([sys.executable, "-c", _SIGINT_DAEMON, str(short_tmp_path)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, env=env, **kwargs)
+            procs.append(proc)
+            deadline = time.time() + 10
+            while not is_running(short_tmp_path / "d.sock"):
+                assert proc.poll() is None and time.time() < deadline
+                time.sleep(0.05)
+            return proc
+
+        yield start
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate()
+
+    def test_ctrl_c_shuts_down_cleanly(self, spawn, short_tmp_path):
+        proc = spawn()
+        proc.send_signal(signal.SIGINT)
+        out, err = proc.communicate(timeout=10)
+        assert proc.returncode == 0, err
+        assert out.split() == ["closed", "returned"]
+        assert not (short_tmp_path / "d.sock").exists()
+
+    def test_ignored_sigint_stays_ignored(self, spawn, short_tmp_path):
+        """A daemon backgrounded from a script (`start &`) ignores Ctrl+C."""
+        proc = spawn(preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+        proc.send_signal(signal.SIGINT)
+        time.sleep(0.3)
+        assert is_running(short_tmp_path / "d.sock")

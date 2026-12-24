@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -22,6 +23,18 @@ def is_running(socket_path: Path) -> bool:
         return send_request(socket_path, "ping", {}, socket_timeout=5).get("ok", False)
     except Exception:
         return False
+
+
+def _restore_sigint() -> None:
+    """Give Ctrl+C back to Python after the JVM has started.
+
+    JPype lets the JVM install its own SIGINT handler, which exits the process
+    at once without running any Python cleanup.  Python still has its handler
+    on record (or SIG_IGN, if the parent shell ignores SIGINT): reinstall it.
+    """
+    handler = signal.getsignal(signal.SIGINT)
+    if handler is not None:
+        signal.signal(signal.SIGINT, handler)
 
 
 def start_blocking(session: Session) -> None:
@@ -44,6 +57,7 @@ def start_blocking(session: Session) -> None:
         ctx = create_gui_context(session)
 
     try:
+        _restore_sigint()
         run_server(session, ctx)
     except KeyboardInterrupt:
         print("\nShutting down...")

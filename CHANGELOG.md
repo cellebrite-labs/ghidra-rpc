@@ -45,6 +45,8 @@
   under it. Analysis is cancelled and its partial results saved; `decompile-all`,
   `search-decompiled`, `version-track`, `match-function` and queued commands fail
   with `DaemonStopping`.
+- Ctrl+C in a foreground daemon shuts it down cleanly, like `stop`, instead of
+  killing it.
 - `set-signature` sets `verified` by comparing the resulting signature with the
   requested one; re-applying the current signature is no longer `verified: false`.
 - `modify-struct --field-offset` and the `set-processor-context` value accept hex.

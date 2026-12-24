@@ -400,7 +400,8 @@ ghidra-rpc save              # saves all loaded programs
 ghidra-rpc save <binary>     # saves one program
 ```
 
-On clean shutdown (`stop` or Ctrl+C), all programs are saved automatically.
+On clean shutdown (`stop`, or Ctrl+C in the daemon's terminal), all programs are saved
+automatically.
 
 ## Patch / Diff Analysis Quick Start
 
