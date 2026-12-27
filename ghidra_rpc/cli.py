@@ -1073,8 +1073,8 @@ def save_program(binary: str):
 )
 @click.option(
     "--or-replace", "or_replace", is_flag=True, default=False,
-    help="If a struct with this name already exists, delete it and create "
-         "a new one with the provided fields.",
+    help="If a struct with this name already exists, redefine it with the "
+         "provided fields; whatever uses it follows the new definition.",
 )
 def create_struct(
     struct_name: str, fields: tuple, explicit_fields: tuple,
@@ -1098,8 +1098,9 @@ def create_struct(
     Quote types with spaces, like "char *", to prevent shell word-splitting.
 
     Use --if-not-exists to make the call idempotent (return the existing struct
-    if the name is already taken).  Use --or-replace to delete the existing
-    struct and recreate it with the new field layout.
+    if the name is already taken).  Use --or-replace to redefine the existing
+    struct in place with the new field layout; fields, applied data and
+    signatures that use it are kept.
     """
     if fields and explicit_fields:
         raise click.UsageError(
@@ -1137,7 +1138,7 @@ def create_struct(
 )
 @click.option(
     "--or-replace", "or_replace", is_flag=True, default=False,
-    help="If a union with this name already exists, delete it and recreate.",
+    help="If a union with this name already exists, redefine it in place.",
 )
 def create_union(
     union_name: str, fields: tuple, if_not_exists: bool, or_replace: bool,
@@ -1219,7 +1220,7 @@ def modify_struct(
 )
 @click.option(
     "--or-replace", "or_replace", is_flag=True, default=False,
-    help="If an enum with this name already exists, delete it and recreate it.",
+    help="If an enum with this name already exists, redefine it in place.",
 )
 def create_enum(
     enum_name: str, values: tuple, size: str, if_not_exists: bool, or_replace: bool,
@@ -1236,7 +1237,7 @@ def create_enum(
 
     Once created, the enum is available by name for retype-variable and
     set-data-type. Use --if-not-exists for idempotent scripts, --or-replace
-    to rebuild it from scratch.
+    to redefine it in place.
     """
     for token in values:
         _reject_option(token)

@@ -1564,8 +1564,8 @@ class TestDataTypes:
          "values"),
     ])
     def test_failed_or_replace_keeps_the_existing_type(self, daemon, cmd, good, bad, key):
-        """--or-replace removes the old type in the same transaction as the
-        rebuild, so a definition that fails leaves the original intact."""
+        """--or-replace redefines the type in one transaction, so a definition
+        that fails leaves the original intact."""
         sock, binary = daemon["sock"], daemon["short_name"]
         name = f"OrReplace_{cmd}_{uuid.uuid4().hex[:8]}"
         rpc(sock, cmd, {"binary": binary, "name": name, **good})
@@ -3286,6 +3286,111 @@ class TestDataTypeResolution:
             "binary": binary, "address": addr, "data_type": type_name})["result"]
         assert result["length"] == len(data)
         assert "Hi!" in result["value"]
+
+
+class TestOrReplaceKeepsUses:
+    """--or-replace redefines a type in place; everything using it follows."""
+
+    FIRST = {
+        "create_struct": {"fields": [{"type": "int", "name": "a"}, {"type": "int", "name": "b"}]},
+        "create_union": {"fields": [{"type": "int", "name": "a"}, {"type": "qword", "name": "b"}]},
+        "create_enum": {"values": [{"name": "A", "value": 1}], "size": 8},
+    }
+    #: (definition, size); every first definition is 8 bytes.
+    SECOND = {
+        "create_struct": {
+            "smaller": ({"fields": [{"type": "char", "name": "c"}]}, 1),
+            "larger": ({"fields": [{"type": "long", "name": "c"}, {"type": "long", "name": "d"}]}, 16)},
+        "create_union": {
+            "smaller": ({"fields": [{"type": "char", "name": "c"}]}, 1),
+            "larger": ({"fields": [{"type": "long[2]", "name": "c"}]}, 16)},
+        "create_enum": {"smaller": ({"values": [{"name": "B", "value": 2}], "size": 1}, 1)},
+    }
+
+    @staticmethod
+    def _fields(daemon, typed, name):
+        return {f["name"]: (f["data_type"], f["length"]) for f in rpc(
+            daemon["sock"], "create_struct", {
+                "binary": typed["name"], "name": name, "fields": [], "if_not_exists": True,
+            })["result"]["fields"]}
+
+    def _use_everywhere(self, daemon, typed, name, addr):
+        sock, binary = daemon["sock"], typed["name"]
+        rpc(sock, "create_struct", {"binary": binary, "name": f"{name}_user", "fields": [
+            {"type": name, "name": "value", "offset": 0},
+            {"type": f"{name} *", "name": "ptr", "offset": 0x20}]})
+        rpc(sock, "set_function_signature", {
+            "binary": binary, "target": "factorial", "signature": f"int factorial({name} *p)"})
+        rpc(sock, "clear_data_range", {
+            "binary": binary, "start": addr, "end": _offset(addr, 0x1f)})
+        rpc(sock, "set_data_type", {"binary": binary, "address": addr, "data_type": name})
+        rpc(sock, "create_label", {"binary": binary, "address": addr, "name": f"{name}_data"})
+
+    def _assert_still_used(self, daemon, typed, name, addr, size):
+        sock, binary = daemon["sock"], typed["name"]
+        assert self._fields(daemon, typed, f"{name}_user") == {
+            "value": (name, size), "ptr": (f"{name} *", 8)}
+        assert f"{name} *p" in rpc(sock, "decompile", {
+            "binary": binary, "func": "factorial"})["result"]["signature"].replace("* p", "*p")
+        label = next(l for l in _labels(daemon, binary, addr, addr)
+                     if l["name"] == f"{name}_data")
+        assert (label["data_type"], label["data_length"]) == (name, size)
+
+    @pytest.mark.parametrize("cmd, change", [
+        (cmd, change) for cmd, changes in SECOND.items() for change in changes])
+    def test_uses_follow_the_new_definition(self, daemon, typed, cmd, change):
+        sock, binary = daemon["sock"], typed["name"]
+        name, addr = f"Keep_{cmd}_{change}", _offset(typed["rodata"], 0x80)
+        definition, size = self.SECOND[cmd][change]
+        rpc(sock, cmd, {"binary": binary, "name": name, **self.FIRST[cmd]})
+        self._use_everywhere(daemon, typed, name, addr)
+
+        result = rpc(sock, cmd, {
+            "binary": binary, "name": name, "or_replace": True, **definition})["result"]
+
+        assert result["size"] == size and "warning" not in result
+        self._assert_still_used(daemon, typed, name, addr, size)
+
+    def test_replacing_a_type_with_another_kind(self, daemon, typed):
+        sock, binary = daemon["sock"], typed["name"]
+        name, addr = "Keep_kind", _offset(typed["rodata"], 0x80)
+        rpc(sock, "create_enum", {"binary": binary, "name": name, **self.FIRST["create_enum"]})
+        self._use_everywhere(daemon, typed, name, addr)
+
+        result = rpc(sock, "create_struct", {
+            "binary": binary, "name": name, "or_replace": True, "fields": [
+                {"type": "long", "name": "v"}, {"type": f"{name} *", "name": "next"}],
+        })["result"]
+
+        assert (result["path"], result["size"]) == (f"/{name}", 16)
+        assert result["fields"][1]["data_type"] == f"{name} *"
+        self._assert_still_used(daemon, typed, name, addr, 16)
+
+    def test_fields_without_room_to_grow_are_named_in_a_warning(self, daemon, typed):
+        sock, binary = daemon["sock"], typed["name"]
+        rpc(sock, "create_struct", {
+            "binary": binary, "name": "Tight", **self.FIRST["create_struct"]})
+        rpc(sock, "create_union", {"binary": binary, "name": "TightUnion", "fields": [
+            {"type": "Tight", "name": "t"}, {"type": "int", "name": "n"}]})
+        users = {"TightUser": "Tight", "TightArrayUser": "Tight[2]",
+                 "TightUnionUser": "TightUnion"}
+        for user, field in users.items():
+            rpc(sock, "create_struct", {"binary": binary, "name": user, "fields": [
+                {"type": field, "name": "t"}, {"type": "int", "name": "after"}]})
+        cramped, roomy = _offset(typed["rodata"], 0xa0), _offset(typed["rodata"], 0xb0)
+        rpc(sock, "clear_data_range", {
+            "binary": binary, "start": cramped, "end": _offset(cramped, 0x3f)})
+        for addr, type_name in ((cramped, "Tight"), (_offset(cramped, 8), "int"), (roomy, "Tight")):
+            rpc(sock, "set_data_type", {
+                "binary": binary, "address": addr, "data_type": type_name})
+
+        result = rpc(sock, "create_struct", {
+            "binary": binary, "name": "Tight", "or_replace": True,
+            **self.SECOND["create_struct"]["larger"][0]})["result"]
+
+        for user in users:
+            assert f"/{user}+0x0" in result["warning"]
+        assert cramped in result["warning"] and roomy not in result["warning"]
 
 
 # ── symbols and batch edits ───────────────────────────────────────────────────

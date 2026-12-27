@@ -52,6 +52,9 @@
   requested one; re-applying the current signature is no longer `verified: false`.
 - `long`, `ulong` and `pointer` were 4 bytes on 64-bit programs in `create-struct`,
   `modify-struct` and `apply-data-type-range`.
+- `create-struct`/`create-union`/`create-enum --or-replace` redefine the type in
+  place, keeping the fields, data and signatures that use it. A `warning` names
+  struct fields and applied data with no room to grow.
 - `int[2][3]` created `int[3][2]`.
 - `modify-struct --field-offset` and the `set-processor-context` value accept hex.
 - SKILL.md's ARM Thumb recovery workflow now includes the re-disassembly step.

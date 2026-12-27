@@ -22,15 +22,81 @@ from ghidra_rpc.server.tools._common import (
 )
 
 
-def _remove_data_type(dtm, data_type) -> None:
-    """Remove *data_type* from *dtm*.  Ghidra 12.2 dropped the
-    ``remove(DataType, TaskMonitor)`` overload (12.0 and 12.1 have both);
-    fall back to it for older releases that may lack ``remove(DataType)``."""
-    try:
-        dtm.remove(data_type)
-    except TypeError:  # JPype: no matching overload
-        from ghidra.util.task import TaskMonitor
-        dtm.remove(data_type, TaskMonitor.DUMMY)
+def _replace_data_type(dtm, existing, replacement):
+    """Redefine *existing* as *replacement* and return the resulting type.
+
+    The type is updated in place, so struct fields, applied data, signatures and
+    equates that use it keep using it.  Removing it and adding a new one would
+    turn them into undefined / ``-BAD-`` types.  Must run in a transaction.
+    """
+    from ghidra.program.model.data import Enum, Structure, Union
+
+    if any(isinstance(existing, kind) and isinstance(replacement, kind)
+           for kind in (Structure, Union, Enum)):
+        existing.replaceWith(replacement)
+        return existing
+    # replaceWith() only works within one kind of type.
+    return dtm.replaceDataType(existing, replacement, True)
+
+
+def _size_change_result(program, data_type, old_size) -> dict:
+    """``{"warning": ...}`` naming the struct fields and applied data of type
+    *data_type* that did not follow its resize, else ``{}``.
+
+    Ghidra grows both only into the undefined bytes after them, and otherwise
+    leaves them at their old length with at most a log message.
+    """
+    from ghidra.program.model.data import Array, Structure, TypeDef, Union
+
+    if old_size is None or old_size == data_type.getLength():
+        return {}
+    fields = set()
+    affected = {}  # path -> type: data_type and everything that contains it
+    pending = [data_type]
+    while pending:
+        used = pending.pop()
+        path = str(used.getPathName())
+        if path in affected:
+            continue
+        affected[path] = used
+        for parent in used.getParents():
+            if isinstance(parent, (Array, TypeDef, Structure, Union)):
+                pending.append(parent)
+            if isinstance(parent, Structure):
+                fields.update(
+                    f"{parent.getPathName()}+0x{comp.getOffset():x}"
+                    for comp in parent.getDefinedComponents()
+                    if comp.getDataType().equals(used)
+                    and comp.getLength() != used.getLength()
+                )
+
+    data = []
+    if data_type.getLength() > old_size:
+        for item in program.getListing().getDefinedData(True):
+            used = affected.get(str(item.getDataType().getPathName()))
+            if used is not None and item.getLength() < used.getLength():
+                data.append(_fmt_address(item.getAddress()))
+
+    problems = []
+    if fields:
+        problems.append(f"struct fields {_first(sorted(fields))} "
+                        f"(rebuild those structs with --or-replace)")
+    if data:
+        problems.append(f"data at {_first(data)} "
+                        f"(clear-data-range what follows it, then set-data-type again)")
+    if not problems:
+        return {}
+    return {"warning": (
+        f"{data_type.getName()} changed from {old_size} to "
+        f"{data_type.getLength()} bytes, but these had no room to grow and keep "
+        f"their old length: {'; '.join(problems)}."
+    )}
+
+
+def _first(items: list, limit: int = 10) -> str:
+    """*items* joined, cut to the first *limit*."""
+    more = f" and {len(items) - limit} more" if len(items) > limit else ""
+    return ", ".join(items[:limit]) + more
 
 
 # ── create-struct ─────────────────────────────────────────────────────────────
@@ -65,8 +131,8 @@ def _handle_create_struct(ctx, args: dict) -> dict:
     ``if_not_exists`` — if True and the name already exists, return the
     existing struct without error (idempotent / safe-for-scripts).
 
-    ``or_replace`` — if True and the name already exists, delete it first
-    then create a fresh struct with the provided fields.
+    ``or_replace`` — if True and the name already exists, redefine it with the
+    provided fields; whatever uses the type keeps using it.
     """
     binary        = args.get("binary", "")
     struct_name   = args.get("name", "")
@@ -121,25 +187,28 @@ def _handle_create_struct(ctx, args: dict) -> dict:
                     "already_existed": True,
                 }
             elif or_replace:
-                # Removed in the create transaction below, so a failed
-                # rebuild rolls the removal back instead of losing the type.
                 to_replace = existing
             else:
                 raise ValueError(
                     f"Data type '{struct_name}' already exists at "
                     f"'{existing.getPathName()}'. Use --if-not-exists to "
                     f"silently return the existing type, --or-replace to "
-                    f"delete and recreate it, or choose a different name."
+                    f"redefine it, or choose a different name."
                 )
 
-        # Strategy for self-referential structs:
-        # 1. Register an empty struct placeholder in the DTM first.
-        # 2. Then add all fields to the DTM-managed (mutable) instance;
-        #    self-referential pointer fields (e.g. "MyStruct *") resolve
-        #    correctly because "MyStruct" is already present in the DTM.
-        # Everything happens inside a single transaction, avoiding the
-        # deadlock that a two-transaction approach (add empty / add fields)
-        # would have caused.
+        old_size = None if to_replace is None else to_replace.getLength()
+
+        # Self-referential pointer fields (e.g. "MyStruct *") need "MyStruct" in
+        # the DTM before the fields are resolved.  A new struct is therefore
+        # registered empty and filled in place; a replacement is built detached
+        # (its self-references resolve to the type being replaced) and then
+        # swapped in.  All of it is one transaction, so a failure rolls back.
+
+        def _empty_struct():
+            struct = StructureDataType(CategoryPath.ROOT, struct_name, 0, dtm)
+            if to_replace is not None:
+                return struct
+            return dtm.addDataType(struct, DataTypeConflictHandler.REPLACE_HANDLER)
 
         def _resolve_field(fld):
             """Resolve a field's type; return (fdt, flen, fname). Validates."""
@@ -158,9 +227,7 @@ def _handle_create_struct(ctx, args: dict) -> dict:
             return fdt, flen, fname
 
         def _build_struct():
-            # Register empty placeholder, get the mutable DTM-managed instance.
-            placeholder = StructureDataType(CategoryPath.ROOT, struct_name, 0, dtm)
-            resolved = dtm.addDataType(placeholder, DataTypeConflictHandler.REPLACE_HANDLER)
+            resolved = _empty_struct()
 
             # Add fields sequentially (packed end-to-end, no gaps).
             for fld in fields:
@@ -227,8 +294,7 @@ def _handle_create_struct(ctx, args: dict) -> dict:
 
         def _apply_explicit(entries, total):
             """Build the struct from a pre-validated layout (inside a tx)."""
-            placeholder = StructureDataType(CategoryPath.ROOT, struct_name, 0, dtm)
-            resolved = dtm.addDataType(placeholder, DataTypeConflictHandler.REPLACE_HANDLER)
+            resolved = _empty_struct()
 
             # A freshly created empty Ghidra structure reports getLength()==1
             # but holds zero addressable bytes, so a single grow-by-delta can
@@ -252,10 +318,10 @@ def _handle_create_struct(ctx, args: dict) -> dict:
         with ghidra_transaction(
             pi.program, f"ghidra-rpc: create struct {struct_name}"
         ):
-            if to_replace is not None:
-                _remove_data_type(dtm, to_replace)
             added = (_apply_explicit(*explicit_layout) if explicit
                      else _build_struct())
+            if to_replace is not None:
+                added = _replace_data_type(dtm, to_replace, added)
 
         return {
             "name":            str(added.getName()),
@@ -263,6 +329,7 @@ def _handle_create_struct(ctx, args: dict) -> dict:
             "size":            added.getLength(),
             "fields":          _summarise(added),
             "already_existed": False,
+            **_size_change_result(pi.program, added, old_size),
         }
 
     return _commit(ctx, pi, do_create)
@@ -521,8 +588,8 @@ def _handle_create_enum(ctx, args: dict) -> dict:
     ``if_not_exists`` — if True and the name already exists, return the
     existing enum without error (idempotent / safe-for-scripts).
 
-    ``or_replace`` — if True and the name already exists, delete it first
-    then create a fresh enum with the provided values.
+    ``or_replace`` — if True and the name already exists, redefine it with the
+    provided values; whatever uses the type keeps using it.
     """
     binary        = args.get("binary", "")
     enum_name     = args.get("name", "")
@@ -568,17 +635,16 @@ def _handle_create_enum(ctx, args: dict) -> dict:
                     "already_existed": True,
                 }
             elif or_replace:
-                # Removed in the create transaction below, after the values
-                # are validated, so a bad value can't lose the old enum.
                 to_replace = existing
             else:
                 raise ValueError(
                     f"Data type '{enum_name}' already exists at "
                     f"'{existing.getPathName()}'. Use --if-not-exists to "
                     f"silently return the existing type, --or-replace to "
-                    f"delete and recreate it, or choose a different name."
+                    f"redefine it, or choose a different name."
                 )
 
+        old_size = None if to_replace is None else to_replace.getLength()
         enum_dt = EnumDataType(CategoryPath.ROOT, enum_name, size, dtm)
         for entry in values:
             ename = entry.get("name", "")
@@ -591,8 +657,9 @@ def _handle_create_enum(ctx, args: dict) -> dict:
             pi.program, f"ghidra-rpc: create enum {enum_name}"
         ):
             if to_replace is not None:
-                _remove_data_type(dtm, to_replace)
-            added = dtm.addDataType(enum_dt, DataTypeConflictHandler.DEFAULT_HANDLER)
+                added = _replace_data_type(dtm, to_replace, enum_dt)
+            else:
+                added = dtm.addDataType(enum_dt, DataTypeConflictHandler.DEFAULT_HANDLER)
 
         return {
             "name":            str(added.getName()),
@@ -600,6 +667,7 @@ def _handle_create_enum(ctx, args: dict) -> dict:
             "size":            added.getLength(),
             "values":          _summarise(added),
             "already_existed": False,
+            **_size_change_result(pi.program, added, old_size),
         }
 
     return _commit(ctx, pi, do_create)
@@ -956,7 +1024,7 @@ def _handle_create_union(ctx, args: dict) -> dict:
     equals the largest member. No offset tracking is needed.
 
     ``if_not_exists`` — return existing union without error (idempotent).
-    ``or_replace`` — delete existing union and recreate.
+    ``or_replace`` — redefine the existing type; its uses are kept.
     """
     binary        = args.get("binary", "")
     union_name    = args.get("name", "")
@@ -1004,22 +1072,25 @@ def _handle_create_union(ctx, args: dict) -> dict:
                     "already_existed": True,
                 }
             elif or_replace:
-                # Removed in the create transaction below, so a failed
-                # rebuild rolls the removal back instead of losing the type.
                 to_replace = existing
             else:
                 raise ValueError(
                     f"Data type '{union_name}' already exists at "
                     f"'{existing.getPathName()}'. Use --if-not-exists to "
                     f"silently return the existing type, --or-replace to "
-                    f"delete and recreate it, or choose a different name."
+                    f"redefine it, or choose a different name."
                 )
 
+        old_size = None if to_replace is None else to_replace.getLength()
+
         def _build_union():
-            placeholder = UnionDataType(CategoryPath.ROOT, union_name, dtm)
-            resolved = dtm.addDataType(
-                placeholder, DataTypeConflictHandler.REPLACE_HANDLER
-            )
+            # Same scheme as create_struct: fill a new union in place, build a
+            # replacement detached.
+            resolved = UnionDataType(CategoryPath.ROOT, union_name, dtm)
+            if to_replace is None:
+                resolved = dtm.addDataType(
+                    resolved, DataTypeConflictHandler.REPLACE_HANDLER
+                )
             for fld in fields:
                 ftype = fld.get("type", "")
                 fname = fld.get("name", "")
@@ -1041,9 +1112,9 @@ def _handle_create_union(ctx, args: dict) -> dict:
         with ghidra_transaction(
             pi.program, f"ghidra-rpc: create union {union_name}"
         ):
-            if to_replace is not None:
-                _remove_data_type(dtm, to_replace)
             added = _build_union()
+            if to_replace is not None:
+                added = _replace_data_type(dtm, to_replace, added)
 
         return {
             "name":            str(added.getName()),
@@ -1051,6 +1122,7 @@ def _handle_create_union(ctx, args: dict) -> dict:
             "size":            added.getLength(),
             "fields":          _summarise(added),
             "already_existed": False,
+            **_size_change_result(pi.program, added, old_size),
         }
 
     return _commit(ctx, pi, do_create)
