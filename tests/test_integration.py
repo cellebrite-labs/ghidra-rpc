@@ -3600,6 +3600,19 @@ class TestTypeEdits:
         })["result"]
         assert {v["name"] for v in result["values"]} == {"A", "B"}
 
+    def test_modify_enum_rejects_removing_a_missing_entry(self, daemon, scratch):
+        sock, binary = daemon["sock"], scratch["name"]
+        name = f"EnumMissing_{uuid.uuid4().hex[:6]}"
+        values = [{"name": "A", "value": 1}, {"name": "B", "value": 2}]
+        rpc(sock, "create_enum", {"binary": binary, "name": name, "values": values})
+        exc = rpc_error(sock, "modify_enum", {
+            "binary": binary, "name": name, "remove": ["A", "Typo"],
+            "add": [{"name": "C", "value": 3}]})
+        assert "Typo" in str(exc)
+        kept = rpc(sock, "create_enum", {
+            "binary": binary, "name": name, "values": [], "if_not_exists": True})["result"]
+        assert kept["values"] == values
+
     def test_modify_enum_rejects_unknown_enum(self, daemon, scratch):
         rpc_error(daemon["sock"], "modify_enum", {
             "binary": scratch["name"], "name": f"NoSuchEnum_{uuid.uuid4().hex[:6]}",

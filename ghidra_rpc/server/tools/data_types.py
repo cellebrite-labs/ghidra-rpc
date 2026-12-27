@@ -1032,17 +1032,21 @@ def _handle_modify_enum(ctx, args: dict) -> dict:
                 f"modify-enum only works with enum types."
             )
 
+        # Enum.remove() silently ignores a name it doesn't have.
+        names = [str(n) for n in enum_dt.getNames()]
+        missing = [str(n) for n in remove if str(n) not in names]
+        if missing:
+            raise ValueError(
+                f"Cannot remove {missing} from '{enum_name}': no such entry. "
+                f"Entries: {names}"
+            )
+
         with ghidra_transaction(
             pi.program, f"ghidra-rpc: modify enum {enum_name}"
         ):
             # Removals first (safe if value changes are combined with rename).
             for entry_name in remove:
-                try:
-                    enum_dt.remove(str(entry_name))
-                except Exception as e:
-                    raise ValueError(
-                        f"Cannot remove '{entry_name}' from '{enum_name}': {e}"
-                    ) from None
+                enum_dt.remove(str(entry_name))
             for entry in add:
                 ename  = entry.get("name", "")
                 evalue = int(entry.get("value", 0))

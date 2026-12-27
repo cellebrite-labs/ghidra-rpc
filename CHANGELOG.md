@@ -31,8 +31,8 @@
   at the next instruction when the address is inside one. It previously skipped
   ahead to the next instruction, or called undefined code bytes "a data section".
 - **Breaking:** the `unicode`/`wstring` type is UTF-16. `unicode32` is UTF-32.
-- **Breaking:** `set-equate` with a value the operand doesn't contain is now an
-  error.
+- **Breaking:** these are now errors: `set-equate` with a value the operand
+  doesn't contain, `modify-enum --remove` of a missing entry.
 - `--analysis-timeout` cancels analysis through its task monitor and waits for
   the current analyzer to stop before saving.
 
