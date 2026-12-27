@@ -203,7 +203,8 @@ ghidra-rpc/
     ├── test_gui_modal_dialogs.py — GUI mode never blocks on a Ghidra modal: load_binary flags
     │                              the program not to ask "Analyze now?", close() clears the
     │                              duplicate-CodeBrowser "Save Tool Changes?" (fakes; gotcha 14)
-    ├── test_tool_helpers.py     — Pure helpers (_normalise_decompiled/_disassembly,
+    ├── test_tool_helpers.py     — Pure helpers (_normalize_byte_pattern,
+    │                              _normalise_decompiled/_disassembly,
     │                              _sanitize_signature, _signature_matches,
     │                              _format_hexdump), version tracking's program
     │                              release/restore, and the argument

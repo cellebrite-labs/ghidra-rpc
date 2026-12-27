@@ -35,11 +35,15 @@ def _normalize_byte_pattern(pattern: str) -> str:
     Returns Ghidra-compatible format: space-separated hex values with '.' wildcards.
     """
     p = pattern.strip()
-    # If no spaces, split into pairs of 2 characters
-    if " " not in p and len(p) > 2:
-        p = " ".join(p[i:i+2] for i in range(0, len(p), 2))
-    # Replace ?? wildcards with Ghidra's . wildcard
-    tokens = p.split()
+    if " " in p:
+        tokens = p.split()
+    else:
+        tokens = re.findall(r"\?\?|\*\*|xx|\.|[0-9a-fA-F]{2}", p)
+        if "".join(tokens) != p:
+            raise ValueError(
+                f"Invalid byte pattern '{pattern}'. Without spaces it must be "
+                f"whole two-digit hex bytes (00-ff) and '??' / '.' wildcards."
+            )
     normalized = []
     for tok in tokens:
         tok = tok.strip()

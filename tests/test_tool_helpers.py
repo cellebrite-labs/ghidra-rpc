@@ -2,8 +2,9 @@
 
 Two kinds of logic live here, both reachable without a JVM:
 
-* Pure helpers (``_normalise_decompiled``, ``_normalise_disassembly``,
-  ``_sanitize_signature``, ``_signature_matches``, ``_format_hexdump``).
+* Pure helpers (``_normalize_byte_pattern``, ``_normalise_decompiled``,
+  ``_normalise_disassembly``, ``_sanitize_signature``, ``_signature_matches``,
+  ``_format_hexdump``).
 * Argument validation that handlers perform *before* they resolve a program
   (``write_bytes``, ``assemble``, ``function_diff``, ``decompile_all``,
   ``goto``) -- each test also asserts the program was never looked up, so a
@@ -27,6 +28,7 @@ from ghidra_rpc.server.tools.memory import _format_hexdump, _handle_write_bytes
 from ghidra_rpc.server.context import ProgramInfo
 from ghidra_rpc.server.tools.modifications import _sanitize_signature, _signature_matches
 from ghidra_rpc.server.tools.navigation import _handle_goto
+from ghidra_rpc.server.tools.search import _normalize_byte_pattern
 from ghidra_rpc.server.tools.version_tracking import (
     _handle_decompile_all,
     _handle_function_diff,
@@ -36,6 +38,25 @@ from ghidra_rpc.server.tools.version_tracking import (
     _open_vt_programs,
     _restore_daemon_programs,
 )
+
+
+# ── _normalize_byte_pattern ───────────────────────────────────────────────────
+
+class TestNormalizeBytePattern:
+    @pytest.mark.parametrize("pattern, expected", [
+        ("55 8b ?? 83 ec", "55 8b . 83 ec"),
+        ("558B??83ec", "55 8b . 83 ec"),
+        ("55 8b . 83", "55 8b . 83"),
+        ("90", "90"),
+        (".", "."),
+    ])
+    def test_accepted_forms(self, pattern, expected):
+        assert _normalize_byte_pattern(pattern) == expected
+
+    @pytest.mark.parametrize("pattern", ["dea", "d", "deadb", "de?ad", "zz", "55 100", ""])
+    def test_rejected_forms(self, pattern):
+        with pytest.raises(ValueError):
+            _normalize_byte_pattern(pattern)
 
 
 # ── _normalise_decompiled ─────────────────────────────────────────────────────

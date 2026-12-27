@@ -191,7 +191,7 @@ until `next_unscanned_address` is `null`.
 
 | Command | Description | Output shape |
 |---------|-------------|--------------|
-| `ghidra-rpc find-bytes <binary> <pattern> [--limit N] [--address ADDR]` | Search for byte pattern with wildcards (e.g. `"55 8b ?? 83 ec"`) | `{pattern, matches: [{address, context_hex}], count, truncated}` |
+| `ghidra-rpc find-bytes <binary> <pattern> [--limit N] [--address ADDR]` | Search for byte pattern with wildcards (e.g. `"55 8b ?? 83 ec"`); without spaces, only whole two-digit bytes | `{pattern, matches: [{address, context_hex}], count, truncated}` |
 | `ghidra-rpc strings <binary> [query] [--limit N]` | Search strings (substring; omit the query to list all) | `{strings: [{address, value, type}], count}` |
 | `ghidra-rpc symbols <binary> <query> [--limit N] [--offset N]` | Search symbols | `{symbols: [{name, address, type}], count, total}` |
 

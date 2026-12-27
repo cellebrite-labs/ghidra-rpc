@@ -33,7 +33,7 @@
 - **Breaking:** the `unicode`/`wstring` type is UTF-16. `unicode32` is UTF-32.
 - **Breaking:** these are now errors: `assemble` starting inside an instruction,
   `set-equate` with a value the operand doesn't contain, `modify-enum --remove`
-  of a missing entry.
+  of a missing entry, `find-bytes` with an odd number of digits.
 - `assemble` returns a `warning` when it leaves part of an old instruction
   undefined.
 - `--analysis-timeout` cancels analysis through its task monitor and waits for
