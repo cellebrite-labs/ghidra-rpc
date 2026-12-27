@@ -1069,8 +1069,8 @@ def _handle_modify_struct(ctx, args: dict) -> dict:
         new_name    -- new name for the field
         new_comment -- new comment for the field
 
-    Uses ``Structure.replaceAtOffset()`` which handles size changes and
-    gap management correctly.
+    Uses ``Structure.replaceAtOffset()``: a wider type grows into the undefined
+    bytes after the field, and is an error when there are too few.
 
     Args (in ``args`` dict):
         binary       -- program name / key
@@ -1184,7 +1184,6 @@ def _handle_modify_struct(ctx, args: dict) -> dict:
                         f"Type '{new_type}' is dynamic-length and cannot "
                         f"be a struct field. Use a pointer or fixed-length type."
                     )
-                # replaceAtOffset handles size changes and gap management
                 struct_dt.replaceAtOffset(
                     offset, fdt, flen,
                     new_name or old_name,
