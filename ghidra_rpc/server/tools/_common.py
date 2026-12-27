@@ -360,7 +360,7 @@ def _resolve_data_type(program, type_str: str):
     Supports (all work in headless and GUI mode):
     - Built-in aliases: ``byte``, ``char``, ``int``, ``uint``, ``string``, …
     - Pointer decoration: ``char *``, ``void *``, ``int **``, …
-    - Array decoration:  ``char[11]``, ``int[4]``, …
+    - Array decoration:  ``char[11]``, ``int[4]``, ``int[2][3]`` (C order), …
     - DTM lookup by name or full path: any type already in the program's
       data type manager (structs, enums, typedefs, …)
 
@@ -370,39 +370,37 @@ def _resolve_data_type(program, type_str: str):
     """
     import re as _re
     t = type_str.strip()
+    dtm = program.getDataTypeManager()
+
+    def _built_in(cls_name):
+        # clone() binds the type to the program's data organization. Without it
+        # a default one applies, where long and pointer are 4 bytes.
+        mod = __import__("ghidra.program.model.data", fromlist=[cls_name])
+        return getattr(mod, cls_name)().clone(dtm)
 
     # ---- pointer: strip trailing '*', resolve base recursively ---------------
     if t.endswith("*"):
         base_dt = _resolve_data_type(program, t[:-1].strip())
         from ghidra.program.model.data import PointerDataType
-        return PointerDataType(base_dt, program.getDataTypeManager())
+        return PointerDataType(base_dt, dtm)
 
-    # ---- array: e.g. "char[11]" or "int [4]" ---------------------------------
-    m = _re.fullmatch(r"(.+?)\s*\[(\d+)\]", t)
+    # ---- array: e.g. "char[11]", "int [4]" or "int[2][3]" ---------------------
+    m = _re.fullmatch(r"(.+?)((?:\s*\[\d+\])+)", t)
     if m:
-        base_dt = _resolve_data_type(program, m.group(1).strip())
-        count = int(m.group(2))
         from ghidra.program.model.data import ArrayDataType
-        return ArrayDataType(base_dt, count)
+        dt = _resolve_data_type(program, m.group(1))
+        # int[2][3] is two elements of int[3], so build from the last dimension.
+        for count in reversed(_re.findall(r"\d+", m.group(2))):
+            dt = ArrayDataType(dt, int(count), -1, dtm)
+        return dt
 
     # ---- string / unicode aliases (variable-length, scanned to null) ---------
     if t.lower() in ("string", "cstring", "c_string", "terminated_string"):
-        for cls_name in ("TerminatedCStringDataType", "StringDataType"):
-            try:
-                mod = __import__("ghidra.program.model.data", fromlist=[cls_name])
-                cls = getattr(mod, cls_name)
-                return getattr(cls, "dataType", cls())
-            except Exception:
-                pass
-
+        return _built_in("StringDataType")
     if t.lower() in ("unicode", "wstring", "terminated_unicode"):
-        for cls_name in ("TerminatedUnicode32DataType", "TerminatedUnicodeDataType"):
-            try:
-                mod = __import__("ghidra.program.model.data", fromlist=[cls_name])
-                cls = getattr(mod, cls_name)
-                return getattr(cls, "dataType", cls())
-            except Exception:
-                pass
+        return _built_in("TerminatedUnicodeDataType")
+    if t.lower() == "unicode32":
+        return _built_in("TerminatedUnicode32DataType")
 
     # ---- simple fixed-length built-ins ----------------------------------------
     _BUILTINS = {
@@ -426,15 +424,9 @@ def _resolve_data_type(program, type_str: str):
     }
     cls_name = _BUILTINS.get(t.lower())
     if cls_name:
-        try:
-            mod = __import__("ghidra.program.model.data", fromlist=[cls_name])
-            cls = getattr(mod, cls_name)
-            return getattr(cls, "dataType", cls())
-        except Exception:
-            pass
+        return _built_in(cls_name)
 
     # ---- program data-type manager lookup (structs, enums, typedefs, …) ------
-    dtm = program.getDataTypeManager()
     # Exact path match first (e.g. "/MyStruct" or "/POSIX/size_t")
     dt = dtm.getDataType(t if t.startswith("/") else f"/{t}")
     if dt is not None:

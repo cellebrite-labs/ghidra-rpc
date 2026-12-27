@@ -273,9 +273,9 @@ and applied via the proper Ghidra API. So you can paste a C prototype directly
 (e.g. `void __thiscall Foo::Bar(int x);` works without manual cleanup).
 
 Type expressions for `set-data-type`, `retype-variable`, and struct field types:
-- Built-ins: `byte`, `char`, `int`, `uint`, `short`, `long`, `float`, `double`, `void`, `string`, `unicode`
+- Built-ins: `byte`, `char`, `int`, `uint`, `short`, `long`, `float`, `double`, `void`, `pointer`, `string`, `unicode` (UTF-16), `unicode32`; `long` and pointers take the program's size
 - Pointer: `char *`, `void *`, `int **`
-- Array: `char[11]`, `int[4]`
+- Array: `char[11]`, `int[4]`, `int[2][3]` (C order)
 - Any type in the program's data type manager by name or path: `MyStruct`, `/POSIX/size_t`
 
 **Order of operations — set signatures/types before naming locals.** Each of

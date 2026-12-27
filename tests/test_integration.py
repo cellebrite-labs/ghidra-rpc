@@ -3230,6 +3230,64 @@ class TestEquates:
         assert "NOT_IN_ENUM" in str(exc)
 
 
+# ── data types: sizes, arrays, strings, in-place replacement ──────────────────
+
+@pytest.fixture(scope="module")
+def typed(daemon, tmp_path_factory):
+    """A copy of testapp whose .rodata these tests may overwrite."""
+    copy = _load_copy(daemon, tmp_path_factory, "gaptypes_bin")
+    segments = rpc(daemon["sock"], "memory_map", {"binary": copy["name"]})["result"]["segments"]
+    copy["rodata"] = next(s["start"] for s in segments if s["name"] == ".rodata")
+    rpc(daemon["sock"], "clear_data_range", {
+        "binary": copy["name"], "start": copy["rodata"], "end": _offset(copy["rodata"], 0xff)})
+    return copy
+
+
+class TestDataTypeResolution:
+    @pytest.mark.parametrize("explicit", [False, True])
+    def test_sizes_follow_the_program(self, daemon, typed, explicit):
+        """testapp is x86-64 ELF: long and pointers are 8 bytes."""
+        wanted = [("long", 8), ("ulong", 8), ("pointer", 8), ("int", 4), ("long[2]", 16),
+                  ("char *", 8), ("char *[4]", 32), ("int[4] *", 8)]
+        fields = [{"type": t, "name": f"f{i}", **({"offset": i * 0x40} if explicit else {})}
+                  for i, (t, _) in enumerate(wanted)]
+        result = rpc(daemon["sock"], "create_struct", {
+            "binary": typed["name"], "name": f"Sizes_{explicit}", "fields": fields,
+        })["result"]
+        assert [(f["data_type"], f["length"]) for f in result["fields"]] == wanted
+
+    def test_apply_long_across_a_range(self, daemon, typed):
+        result = rpc(daemon["sock"], "apply_data_type_range", {
+            "binary": typed["name"], "start": typed["rodata"],
+            "end": _offset(typed["rodata"], 0x1f), "data_type": "long", "clear": True,
+        })["result"]
+        assert (result["type_size"], result["applied_count"]) == (8, 4)
+        assert "errors" not in result
+
+    def test_array_dimensions_keep_c_order(self, daemon, typed):
+        sock, binary = daemon["sock"], typed["name"]
+        row = rpc(sock, "create_struct", {
+            "binary": binary, "name": "Grid", "fields": [
+                {"type": "int[2][3]", "name": "a"}, {"type": "char[2] [3][4]", "name": "b"}],
+        })["result"]["fields"]
+        assert [(f["data_type"], f["length"]) for f in row] == [
+            ("int[2][3]", 24), ("char[2][3][4]", 24)]
+
+    @pytest.mark.parametrize("type_name, encoding", [
+        ("unicode", "utf-16-le"), ("unicode32", "utf-32-le")])
+    def test_unicode_strings_stop_at_their_terminator(self, daemon, typed, type_name, encoding):
+        sock, binary, addr = daemon["sock"], typed["name"], _offset(typed["rodata"], 0x40)
+        data = "Hi!\0".encode(encoding)
+        rpc(sock, "clear_data_range", {
+            "binary": binary, "start": addr, "end": _offset(addr, 0x3f)})
+        rpc(sock, "write_bytes", {
+            "binary": binary, "address": addr, "hex": (data + b"zzzzzzzz").hex()})
+        result = rpc(sock, "set_data_type", {
+            "binary": binary, "address": addr, "data_type": type_name})["result"]
+        assert result["length"] == len(data)
+        assert "Hi!" in result["value"]
+
+
 # ── symbols and batch edits ───────────────────────────────────────────────────
 
 class TestSymbolsAndBatchEdits:

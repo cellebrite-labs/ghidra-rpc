@@ -315,6 +315,8 @@ calls `domainFile.save()` on the Swing EDT.
 
 Use `_resolve_data_type(program, type_str)` in `tools/_common.py` — it handles built-ins,
 pointer decoration (`char *`), array decoration (`char[11]`), and DTM lookup by name/path.
+Built-ins must be cloned into the program's DTM: an unbound `LongDataType` or
+`PointerDataType` is 4 bytes whatever the program is.
 Works in both headless and GUI mode. **Do not use** `ghidra.util.data.DataTypeParser` —
 it requires a `DataTypeQueryService` that is only available in GUI mode.
 
