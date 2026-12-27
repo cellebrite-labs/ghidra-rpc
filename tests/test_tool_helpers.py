@@ -2,9 +2,8 @@
 
 Two kinds of logic live here, both reachable without a JVM:
 
-* Pure helpers (``_normalize_byte_pattern``, ``_normalise_decompiled``,
-  ``_normalise_disassembly``, ``_sanitize_signature``, ``_signature_matches``,
-  ``_format_hexdump``).
+* Pure helpers (``_normalize_byte_pattern``, ``_sanitize_signature``,
+  ``_signature_matches``, ``_format_hexdump``).
 * Argument validation that handlers perform *before* they resolve a program
   (``write_bytes``, ``assemble``, ``function_diff``, ``decompile_all``,
   ``goto``) -- each test also asserts the program was never looked up, so a
@@ -32,8 +31,6 @@ from ghidra_rpc.server.tools.search import _normalize_byte_pattern
 from ghidra_rpc.server.tools.version_tracking import (
     _handle_decompile_all,
     _handle_function_diff,
-    _normalise_decompiled,
-    _normalise_disassembly,
     _create_vt_session,
     _open_vt_programs,
     _restore_daemon_programs,
@@ -57,69 +54,6 @@ class TestNormalizeBytePattern:
     def test_rejected_forms(self, pattern):
         with pytest.raises(ValueError):
             _normalize_byte_pattern(pattern)
-
-
-# ── _normalise_decompiled ─────────────────────────────────────────────────────
-
-class TestNormaliseDecompiled:
-    def test_auto_generated_names_are_replaced(self):
-        code = (
-            "int FUN_00101298(long param_1)\n"
-            "{\n"
-            "  int local_c;\n"
-            "  long lVar1;\n"
-            "  local_c = DAT_00104028;\n"
-            "  goto LAB_0010129f;\n"
-            "}\n"
-        )
-        out = _normalise_decompiled(code)
-        assert "FUN_ADDR" in out and "FUN_00101298" not in out
-        assert "param_X" in out and "param_1" not in out
-        assert "local_X" in out and "local_c" not in out
-        assert "xVarN" in out and "lVar1" not in out
-        assert "DAT_ADDR" in out and "DAT_00104028" not in out
-        assert "LAB_ADDR" in out and "LAB_0010129f" not in out
-
-    def test_user_assigned_names_are_preserved(self):
-        code = "int my_func(int count)\n{\n  return count_char(buf, 0x1f);\n}\n"
-        assert _normalise_decompiled(code) == code
-
-    def test_long_hex_literals_become_addr_but_small_constants_stay(self):
-        out = _normalise_decompiled("p = 0x00101298; n = 0x1f; m = 0xffff;")
-        assert out == "p = 0xADDR; n = 0x1f; m = 0xffff;"
-
-    def test_idempotent(self):
-        once = _normalise_decompiled("FUN_00101298(param_1, local_8, 0x00101298)")
-        assert _normalise_decompiled(once) == once
-
-    def test_relocated_copies_normalise_to_the_same_text(self):
-        """The point of the helper: two builds that differ only in layout diff clean."""
-        a = "void FUN_00101298(int param_1)\n{\n  local_10 = DAT_00104028;\n}\n"
-        b = "void FUN_00401500(int param_2)\n{\n  local_18 = DAT_00605040;\n}\n"
-        assert _normalise_decompiled(a) == _normalise_decompiled(b)
-
-
-# ── _normalise_disassembly ────────────────────────────────────────────────────
-
-class TestNormaliseDisassembly:
-    def test_addresses_are_replaced(self):
-        out = _normalise_disassembly("CALL 0x00101298\nLEA RAX,[0x102092]\nJMP 001014c2")
-        assert out == "CALL 0xADDR\nLEA RAX,[0xADDR]\nJMP ADDR"
-
-    def test_small_immediates_are_kept(self):
-        code = "MOV EAX,0x5\nCMP dword ptr [RBP + -0x4],0x6\nAND EAX,0xff"
-        assert _normalise_disassembly(code) == code
-
-    def test_relocated_copies_normalise_to_the_same_text(self):
-        a = "CALL 0x00101298\nMOV EAX,0x5"
-        b = "CALL 0x00401500\nMOV EAX,0x5"
-        assert _normalise_disassembly(a) == _normalise_disassembly(b)
-
-    def test_changed_constant_survives_normalisation(self):
-        """A real patch (different immediate) must still show up as a diff."""
-        a = _normalise_disassembly("MOV dword ptr [RBP + -0x4],0x0")
-        b = _normalise_disassembly("MOV dword ptr [RBP + -0x4],0x5")
-        assert a != b
 
 
 # ── _sanitize_signature ───────────────────────────────────────────────────────

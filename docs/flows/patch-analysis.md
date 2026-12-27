@@ -65,10 +65,16 @@ what changed:
 ghidra-rpc function-diff binary_v1 <func_name> binary_v2 <func_name>
 ```
 
-This decompiles both functions, normalises auto-generated variable names to
-suppress noise, and returns a unified diff.  The output includes:
-- `is_identical` — whether the two listings are identical after normalisation.
-- `diff` — a unified diff with noise removed.
+This decompiles both functions, translates the second one's auto-generated names
+and addresses to the first one's, and returns a unified diff.  The output includes:
+- `is_identical` — whether the two listings are the same after that translation.
+- `assumed_equal` — functions, data and addresses that were paired only by their
+  position in the code.  `FUN_00101179` → `FUN_001011ae` is usually the same
+  function after relocation, but it can also be a call that was redirected.  A pair
+  with one name on both sides means the bytes at that address differ:
+  `function-diff` the pair, or look it up in the `version-track` matches.
+- `diff` — a unified diff written with the first version's names; a trailing `'`
+  marks a name of the second version that clashes with one of them.
 - `raw_code1` / `raw_code2` — the original decompiled code for both sides.
 
 Focus on:
@@ -135,8 +141,8 @@ ghidra-rpc xrefs-to binary_v2 strcpy
 - **Start with `version-track`**: It matches hundreds of functions in seconds and
   immediately shows which ones changed.  Don't manually decompile + diff unless
   Version Tracking misses something.
-- **Use `function-diff` for changed matches**: The normalised diff filters out noise
-  from variable renaming and address shifts, letting you focus on real changes.
+- **Use `function-diff` for changed matches**: The diff filters out variable
+  renumbering and address shifts, letting you focus on real changes.
 - **Use `match-function` for unnamed functions**: BSim can match functions even when
   both sides have auto-generated names like `FUN_XXXXX`.
 - **Focus on the diff, not the whole binary.** Most code will be identical — zero in on

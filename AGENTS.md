@@ -104,6 +104,9 @@ ghidra-rpc/
 │           │                     helpers _no_code_warning, _define_code,
 │           │                     _fixup_function_bodies, _non_executable_block,
 │           │                     _disassembly_failure
+│           ├── _diff.py        — text diff behind function_diff, no Ghidra: maps the
+│           │                     second version's auto names/addresses one-to-one onto
+│           │                     the first's, reporting pairs it had to assume
 │           ├── analysis.py     — load (analyze=, analysis_timeout=; already_loaded +
 │           │                     warning hints), analyze (re-run analysis, optional
 │           │                     address range), list_binaries,
@@ -151,7 +154,7 @@ ghidra-rpc/
 │           │                     two loaded binaries), match_function (find
 │           │                     corresponding function via correlators),
 │           │                     decompile_all (bulk decompile all functions),
-│           │                     function_diff (normalised unified diff)
+│           │                     function_diff (unified diff; see _diff.py)
 │           ├── processor_context.py — get_processor_context (read ISA register
 │           │                     values at an address), set_processor_context
 │           │                     (write ISA register over range — ARM TMode fix)
@@ -203,8 +206,10 @@ ghidra-rpc/
     ├── test_gui_modal_dialogs.py — GUI mode never blocks on a Ghidra modal: load_binary flags
     │                              the program not to ask "Analyze now?", close() clears the
     │                              duplicate-CodeBrowser "Save Tool Changes?" (fakes; gotcha 14)
+    ├── test_function_diff.py    — tools/_diff.py: real changes survive the name
+    │                              translation, renumbering and relocation don't show,
+    │                              assumed pairs are reported (no Ghidra needed)
     ├── test_tool_helpers.py     — Pure helpers (_normalize_byte_pattern,
-    │                              _normalise_decompiled/_disassembly,
     │                              _sanitize_signature, _signature_matches,
     │                              _format_hexdump), version tracking's program
     │                              release/restore, and the argument
@@ -351,7 +356,8 @@ uv venv && uv pip install -e .
 ```bash
 python -m pytest tests/test_protocol.py tests/test_client.py tests/test_session_registry.py \
   tests/test_cli.py tests/test_search_decompiled.py tests/test_gui_context.py \
-  tests/test_address_format.py tests/test_gui_modal_dialogs.py tests/test_tool_helpers.py -v
+  tests/test_address_format.py tests/test_gui_modal_dialogs.py tests/test_function_diff.py \
+  tests/test_tool_helpers.py -v
 ```
 
 ### Running Integration Tests (requires Ghidra)

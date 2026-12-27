@@ -3818,6 +3818,55 @@ class TestDiffAndMatch:
         assert self._diff(daemon, diff_pair, "decompile")["is_identical"] is True
         assert self._diff(daemon, diff_pair, "disassembly")["is_identical"] is True
 
+    @pytest.mark.parametrize("mode", ["decompile", "disassembly"])
+    def test_diff_against_a_different_callee_is_not_identical(self, daemon, diff_pair, mode):
+        """Point sum_array's first instruction at a named function in one copy
+        and at another named function in the other."""
+        sock, pair = daemon["sock"], diff_pair
+        originals = []
+        try:
+            for copy, callee in zip(pair, ("factorial", "count_char")):
+                entry = copy["funcs"]["sum_array"]
+                insns = _insns(daemon, copy["name"], entry, 4)
+                size = sum(i["length"] for i in insns)
+                originals.append((copy, entry, [_insn_text(i) for i in insns]))
+                rpc(sock, "assemble", {
+                    "binary": copy["name"], "address": entry,
+                    "instructions": [f"CALL {copy['funcs'][callee]}"] + ["NOP"] * (size - 5)})
+            result = self._diff(daemon, pair, mode)
+        finally:
+            for copy, entry, lines in originals:
+                rpc(sock, "assemble", {
+                    "binary": copy["name"], "address": entry, "instructions": lines})
+        assert result["is_identical"] is False
+        assert "factorial" in result["diff"] and "count_char" in result["diff"]
+        assert self._diff(daemon, pair, mode)["is_identical"] is True
+
+    @pytest.mark.parametrize("mode", ["decompile", "disassembly"])
+    def test_unnamed_callee_at_one_address_is_listed_when_its_code_differs(
+            self, daemon, tmp_path_factory, mode):
+        """FUN_00101020 is the PLT stub in every copy; patch it in one of them."""
+        sock = daemon["sock"]
+        a = _load_copy(daemon, tmp_path_factory, f"gapsame_{mode}_x_bin")
+        b = _load_copy(daemon, tmp_path_factory, f"gapsame_{mode}_y_bin")
+        stub = a["funcs"]["FUN_00101020"]
+        for copy in (a, b):
+            insns = _insns(daemon, copy["name"], copy["funcs"]["sum_array"], 4)
+            rpc(sock, "assemble", {
+                "binary": copy["name"], "address": insns[0]["address"],
+                "instructions": [f"CALL {stub}"] + ["NOP"] * (
+                    sum(i["length"] for i in insns) - 5)})
+        same = self._diff(daemon, (a, b), mode)
+        assert (same["is_identical"], same["assumed_equal"]) == (True, []), same["diff"]
+
+        first = _insns(daemon, b["name"], stub, 1)[0]
+        rpc(sock, "assemble", {
+            "binary": b["name"], "address": stub, "instructions": ["NOP"] * first["length"]})
+        changed = self._diff(daemon, (a, b), mode)
+        assert changed["is_identical"] is True
+        name = "FUN_00101020" if mode == "decompile" else stub
+        assert changed["assumed_equal"] == [{"name1": name, "name2": name}]
+
     def test_match_function_finds_the_same_function_in_the_other_copy(self, daemon, diff_pair):
         result = self._match(daemon, diff_pair)
 

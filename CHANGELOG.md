@@ -30,6 +30,9 @@
   naming what is there (undefined bytes, defined data, unmapped); it only starts
   at the next instruction when the address is inside one. It previously skipped
   ahead to the next instruction, or called undefined code bytes "a data section".
+- **Breaking:** `function-diff` compares variables, parameters and constants
+  instead of blanking them out, and writes the diff with the first binary's
+  names. New `assumed_equal` field: functions and addresses paired by position.
 - **Breaking:** the `unicode`/`wstring` type is UTF-16. `unicode32` is UTF-32.
 - **Breaking:** these are now errors: `assemble` starting inside an instruction,
   `set-equate` with a value the operand doesn't contain, `modify-enum --remove`
@@ -61,6 +64,8 @@
   place, keeping the fields, data and signatures that use it. A `warning` names
   struct fields and applied data with no room to grow.
 - `int[2][3]` created `int[3][2]`.
+- `function-diff` reported swapped variables, changed constants of six or more hex
+  digits, retargeted branches and changed named callees as identical.
 - `batch-rename` no longer renames a function whose namespace is rejected.
 - `set-equate` accepts the unsigned form of a negative operand, and reads back
   `verified`.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
 import time
 
 from ghidra_rpc.server import activity
@@ -640,14 +641,20 @@ def _handle_function_diff(ctx, args: dict) -> dict:
     """Diff two functions from two binaries.
 
     Supports two modes:
-    - "decompile" (default): decompile to pseudo-C, normalise auto-generated
-      variable/address names, then unified diff.  Best for semantic analysis.
-    - "disassembly": extract instruction mnemonics+operands, normalise
-      absolute addresses in branch/call targets and data references, then
-      unified diff.  Best for byte-level or obfuscated-code analysis.
+    - "decompile" (default): decompile to pseudo-C, then unified diff.  Best for
+      semantic analysis.
+    - "disassembly": instruction mnemonics+operands, then unified diff.  Best for
+      byte-level or obfuscated-code analysis.
+
+    Auto-generated names and addresses in the second function are translated to
+    the first one's before diffing (see ``_diff.py``).  Pairs that had to be
+    assumed equal, such as two ``FUN_`` callees, are listed in ``assumed_equal``.
     """
-    import difflib
-    import re
+    from ghidra_rpc.server.tools._diff import (
+        Side,
+        diff_functions,
+        label_branch_targets,
+    )
 
     binary1 = args.get("binary1", "")
     func1 = args.get("func1", "")
@@ -674,28 +681,25 @@ def _handle_function_diff(ctx, args: dict) -> dict:
     f1 = _find_function(pi1, func1)
     f2 = _find_function(pi2, func2)
 
-    if mode == "decompile":
-        code1, code2 = _diff_decompile(pi1, f1, pi2, f2, timeout)
-        normalise = _normalise_decompiled
+    asm = mode == "disassembly"
+    if asm:
+        insns1, insns2 = _function_instructions(pi1, f1), _function_instructions(pi2, f2)
+        code1, code2 = ("\n".join(text for _, text in i) for i in (insns1, insns2))
+        text1, text2 = label_branch_targets(insns1), label_branch_targets(insns2)
     else:
-        code1 = _disassemble_function(pi1, f1)
-        code2 = _disassemble_function(pi2, f2)
-        normalise = _normalise_disassembly
+        text1, text2 = code1, code2 = _diff_decompile(pi1, f1, pi2, f2, timeout)
 
-    norm1 = normalise(code1)
-    norm2 = normalise(code2)
+    result = diff_functions(
+        Side(text1, *_address_lookups(pi1.program)),
+        Side(text2, *_address_lookups(pi2.program)),
+        f"{binary1}::{func1}", f"{binary2}::{func2}", asm=asm,
+    )
 
-    lines1 = norm1.splitlines(keepends=True)
-    lines2 = norm2.splitlines(keepends=True)
-
-    diff = list(difflib.unified_diff(
-        lines1, lines2,
-        fromfile=f"{binary1}::{func1}",
-        tofile=f"{binary2}::{func2}",
-        lineterm="",
-    ))
-
-    is_identical = len(diff) == 0
+    # The two functions being compared are the same one by request.
+    own = tuple(f"FUN_{f.getEntryPoint()}" for f in (f1, f2))
+    assumed = [{"name1": n1, "name2": n2} for n1, n2 in result.assumed
+               if (n1, n2) != own
+               and not (n1 == n2 and _same_content(pi1, pi2, n1))]
 
     return {
         "binary1": binary1,
@@ -705,8 +709,9 @@ def _handle_function_diff(ctx, args: dict) -> dict:
         "func2": str(f2.getName()),
         "func2_address": _fmt_address(f2.getEntryPoint()),
         "mode": mode,
-        "is_identical": is_identical,
-        "diff": "\n".join(diff) if diff else "(functions are identical after normalisation)",
+        "is_identical": result.is_identical,
+        "assumed_equal": assumed,
+        "diff": result.diff or "(functions are identical after normalisation)",
         "raw_code1": code1,
         "raw_code2": code2,
     }
@@ -727,16 +732,11 @@ def _diff_decompile(pi1, f1, pi2, f2, timeout: int):
     return _decompile_c(pi1, f1), _decompile_c(pi2, f2)
 
 
-def _disassemble_function(pi, func) -> str:
-    """Disassemble all instructions in a function's body.
-
-    Returns a multi-line string of ``MNEMONIC  OPERANDS`` lines (no
-    addresses, no raw bytes — those change between versions and are noise).
-    """
+def _function_instructions(pi, func) -> list[tuple[int, str]]:
+    """(address, ``MNEMONIC  OPERANDS``) for each instruction in a function's body."""
     listing = pi.program.getListing()
-    body = func.getBody()
-    lines = []
-    for instr in listing.getInstructions(body, True):
+    instructions = []
+    for instr in listing.getInstructions(func.getBody(), True):
         mnemonic = str(instr.getMnemonicString())
         ops = []
         for op_idx in range(instr.getNumOperands()):
@@ -745,44 +745,73 @@ def _disassemble_function(pi, func) -> str:
             except Exception:
                 pass
         operands = ", ".join(ops)
-        lines.append(f"{mnemonic:<8} {operands}" if operands else mnemonic)
-    return "\n".join(lines)
+        instructions.append((
+            int(instr.getAddress().getOffset()),
+            f"{mnemonic:<8} {operands}" if operands else mnemonic,
+        ))
+    return instructions
 
 
-def _normalise_decompiled(code: str) -> str:
-    """Normalise auto-generated names in decompiled pseudo-C.
+def _same_content(pi1, pi2, name: str) -> bool:
+    """Whether the address in *name* (``FUN_00101298``, ``0x102004``) holds the
+    same function body or data bytes in both programs."""
+    offset = int(re.sub(r"^[A-Z]+_", "", name), 16)
 
-    Replaces Ghidra's auto-generated identifiers so that pure relocation
-    differences (functions or data that moved in memory between builds)
-    don't produce false-positive diff lines.  User-assigned names are
-    preserved.
-    """
-    import re
-    code = re.sub(r'\blocal_[0-9a-fA-F]+\b', 'local_X', code)
-    code = re.sub(r'\bparam_[0-9]+\b', 'param_X', code)
-    code = re.sub(r'\b[a-zA-Z]Var[0-9]+\b', 'xVarN', code)
-    # Auto-named functions/data/labels embed the address in their name and
-    # differ between builds even when the code is semantically identical.
-    code = re.sub(r'\bFUN_[0-9a-fA-F]+\b', 'FUN_ADDR', code)
-    code = re.sub(r'\bDAT_[0-9a-fA-F]+\b', 'DAT_ADDR', code)
-    code = re.sub(r'\bLAB_[0-9a-fA-F]+\b', 'LAB_ADDR', code)
-    code = re.sub(r'\b0x[0-9a-fA-F]{6,}\b', '0xADDR', code)
-    return code
+    def content(pi):
+        program = pi.program
+        addr = program.getAddressFactory().getDefaultAddressSpace().getAddress(f"{offset:x}")
+        func = program.getFunctionManager().getFunctionAt(addr)
+        unit = program.getListing().getCodeUnitContaining(addr)
+        if func is not None:
+            ranges = [(r.getMinAddress(), int(r.getLength())) for r in func.getBody()]
+        elif unit is not None:
+            ranges = [(unit.getMinAddress(), unit.getLength())]
+        else:
+            ranges = []
+        found = []
+        for start, length in ranges:
+            initialized = program.getMemory().getBlock(start).isInitialized()
+            found.append((
+                str(start), length,
+                bytes(b & 0xFF for b in pi.flat_api.getBytes(start, length))
+                if initialized else None))
+        return func is not None, found
+
+    return content(pi1) == content(pi2)
 
 
-def _normalise_disassembly(code: str) -> str:
-    """Normalise absolute addresses in disassembly output.
+def _address_lookups(program):
+    """The ``is_address`` and ``name_of`` callables ``_diff.Side`` needs."""
+    from ghidra.program.model.symbol import SourceType
 
-    Replaces absolute hex addresses (branch/call targets, data references)
-    with a placeholder so that address-layout differences between two
-    builds don't create false-positive diff lines.
-    """
-    import re
-    # Replace 0xHEX and bare hex tokens >= 6 digits that look like addresses.
-    # Keep small immediates (e.g. 0x1, 0xff) intact — they're constants.
-    code = re.sub(r'\b0x[0-9a-fA-F]{6,}\b', '0xADDR', code)
-    code = re.sub(r'\b[0-9a-fA-F]{6,}\b', 'ADDR', code)
-    return code
+    space = program.getAddressFactory().getDefaultAddressSpace()
+    limit = int(str(space.getMaxAddress().getOffsetAsBigInteger()))
+
+    def address(offset: int):
+        if offset > limit:
+            return None
+        addr = space.getAddress(f"{offset:x}")
+        return addr if program.getMemory().contains(addr) else None
+
+    def is_address(offset: int) -> bool:
+        return address(offset) is not None
+
+    def name_of(offset: int):
+        addr = address(offset)
+        if addr is None:
+            return None
+        func = program.getFunctionManager().getFunctionAt(addr)
+        if func is not None:
+            name = str(func.getName())
+            return None if re.match(r"(thunk_)?FUN_", name) else name
+        symbol = program.getSymbolTable().getPrimarySymbol(addr)
+        # Analysis-made data labels embed the address, so they aren't stable.
+        if symbol is not None and symbol.getSource() in (
+                SourceType.USER_DEFINED, SourceType.IMPORTED):
+            return str(symbol.getName())
+        return None
+
+    return is_address, name_of
 
 
 register_handler("version_track", _handle_version_track)

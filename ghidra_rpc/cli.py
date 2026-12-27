@@ -1775,13 +1775,16 @@ def function_diff(binary1: str, func1: str, binary2: str, func2: str,
                   mode: str, timeout: int):
     """Diff two functions from two binaries.
 
-    In decompile mode (default), decompiles both functions, normalises
-    auto-generated variable names to suppress noise, and returns a
+    In decompile mode (default), decompiles both functions and returns a
     unified diff.  Best for understanding semantic changes.
 
-    In disassembly mode, extracts instruction mnemonics and operands,
-    normalises absolute addresses, and diffs.  Best for byte-level
-    analysis, obfuscated code, or when the decompiler hides changes.
+    In disassembly mode, diffs instruction mnemonics and operands.  Best for
+    byte-level analysis, obfuscated code, or when the decompiler hides changes.
+
+    Auto-generated names and addresses are translated to BINARY1's, so
+    renumbered variables and relocated code don't show up.  assumed_equal lists
+    the functions and addresses that were paired only by position: check those
+    before trusting is_identical.
     """
     return {
         "binary1": binary1, "func1": func1,
