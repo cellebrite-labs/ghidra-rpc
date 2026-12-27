@@ -3501,6 +3501,35 @@ class TestSymbolsAndBatchEdits:
         for new in renames.values():
             assert _function_entry(daemon, binary, new) is not None, new
 
+    @pytest.mark.parametrize("namespace", ["NoSuchNamespace_zz", ""])
+    def test_batch_rename_failure_leaves_the_function_alone(self, daemon, scratch, namespace):
+        """An item is either applied whole or not at all."""
+        sock, binary = daemon["sock"], scratch["name"]
+        address = scratch["funcs"]["stack_pop"]
+
+        def name():
+            funcs = rpc(sock, "functions", {"binary": binary})["result"]["functions"]
+            return next(f["name"] for f in funcs if f["address"] == address)
+
+        before = name()
+        op = {"target": address, "new_name": "half_renamed"}
+        # Without a namespace, make the rename itself fail.
+        op.update({"namespace": namespace} if namespace else {"new_name": "not a name"})
+        result = rpc(sock, "batch_rename", {"binary": binary, "operations": [op]})["result"]
+        assert (result["ok_count"], result["error_count"]) == (0, 1)
+        assert name() == before
+
+    def test_batch_rename_moves_into_a_namespace(self, daemon, scratch):
+        sock, binary = daemon["sock"], scratch["name"]
+        rpc(sock, "create_namespace", {"binary": binary, "name": "BatchNs"})
+        op = {"target": "stack_free", "new_name": "release", "namespace": "BatchNs"}
+        result = rpc(sock, "batch_rename", {"binary": binary, "operations": [op]})["result"]
+        assert result["ok_count"] == 1, result
+        labels = _labels(daemon, binary, scratch["funcs"]["stack_free"])
+        assert "release" in [l["name"].rsplit("::", 1)[-1] for l in labels]
+        found = rpc(sock, "symbols", {"binary": binary, "query": "BatchNs::release"})["result"]
+        assert found["symbols"], found
+
     def test_batch_rename_label_mode_creates_labels(self, daemon, scratch):
         sock, binary = daemon["sock"], scratch["name"]
         uid = uuid.uuid4().hex[:6]

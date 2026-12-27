@@ -61,6 +61,7 @@
   place, keeping the fields, data and signatures that use it. A `warning` names
   struct fields and applied data with no room to grow.
 - `int[2][3]` created `int[3][2]`.
+- `batch-rename` no longer renames a function whose namespace is rejected.
 - `set-equate` accepts the unsigned form of a negative operand, and reads back
   `verified`.
 - `modify-struct --field-offset` and the `set-processor-context` value accept hex.

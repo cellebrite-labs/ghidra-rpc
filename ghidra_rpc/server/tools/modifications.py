@@ -1334,7 +1334,9 @@ def _handle_batch_rename(ctx, args: dict) -> dict:
                     continue
                 try:
                     func = _find_function(pi, target)
-                    resolved.append((idx, "function", func, new_name, namespace))
+                    ns = (_resolve_namespace(pi.program, namespace)
+                          if namespace else None)
+                    resolved.append((idx, "function", func, new_name, ns))
                 except Exception as e:
                     results[idx] = {
                         "ok": False, "index": idx,
@@ -1373,14 +1375,15 @@ def _handle_batch_rename(ctx, args: dict) -> dict:
                                 "error": type(e).__name__, "message": str(e),
                             }
                     else:  # function
-                        _, _, func, new_name, namespace = item
+                        _, _, func, new_name, ns = item
                         old_name = str(func.getName())
                         address  = _fmt_address(func.getEntryPoint())
                         try:
-                            func.setName(new_name, SourceType.USER_DEFINED)
-                            if namespace:
-                                ns = _resolve_namespace(pi.program, namespace)
-                                func.setParentNamespace(ns)
+                            # One call, so a rejected namespace can't leave
+                            # the function renamed but reported as failed.
+                            func.getSymbol().setNameAndNamespace(
+                                new_name, ns or func.getParentNamespace(),
+                                SourceType.USER_DEFINED)
                             results[idx] = {
                                 "ok": True, "index": idx,
                                 "address": address,
