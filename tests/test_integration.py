@@ -2991,6 +2991,34 @@ class TestAssemble:
         assert _read_hex(daemon, binary, insn["address"], insn["length"]) == before
 
 
+    def test_starting_inside_an_instruction_is_rejected(self, daemon, scratch):
+        sock, binary = daemon["sock"], scratch["name"]
+        insn = self._immediate_store(daemon, scratch)
+        exc = rpc_error(sock, "assemble", {
+            "binary": binary, "address": _offset(insn["address"], 1), "instructions": ["NOP"]})
+        assert insn["address"] in str(exc)
+        assert _insns(daemon, binary, insn["address"], 1)[0]["bytes"] == insn["bytes"]
+
+    def test_cutting_the_last_instruction_short_warns(self, daemon, scratch):
+        sock, binary = daemon["sock"], scratch["name"]
+        insn = self._immediate_store(daemon, scratch)
+        try:
+            result = rpc(sock, "assemble", {
+                "binary": binary, "address": insn["address"], "instructions": ["NOP"]})["result"]
+            assert result["bytes_written"] == 1
+            assert f"{insn['length'] - 1} leftover byte(s) at {_offset(insn['address'], 1)}" \
+                in result["warning"]
+            padded = rpc(sock, "assemble", {
+                "binary": binary, "address": _offset(insn["address"], 1),
+                "instructions": ["NOP"] * (insn["length"] - 1)})["result"]
+            assert "warning" not in padded
+        finally:
+            restored = rpc(sock, "assemble", {
+                "binary": binary, "address": insn["address"],
+                "instructions": [_insn_text(insn)]})["result"]
+        assert "warning" not in restored
+
+
 # ── function lifecycle and signature-level edits ──────────────────────────────
 
 class TestFunctionLifecycle:

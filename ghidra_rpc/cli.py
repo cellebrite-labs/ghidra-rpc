@@ -829,7 +829,8 @@ def assemble(address: str, instructions: tuple):
 
     The assembler patches the program bytes and creates instruction
     listings atomically.  Quote multi-word instructions to prevent
-    shell word-splitting.
+    shell word-splitting.  ADDRESS must not be inside an existing instruction;
+    pad with NOP if the new code is shorter than what it replaces.
     """
     return {"address": address, "instructions": list(instructions)}
 

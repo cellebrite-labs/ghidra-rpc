@@ -310,6 +310,8 @@ def _handle_assemble(ctx, args: dict) -> dict:
         bytes_written -- total bytes written
         hex          -- hex string of assembled bytes
         instructions -- list of resulting instructions (same format as disassemble)
+        warning      -- present when the new code ends inside an old instruction,
+                        whose remaining bytes are now undefined
     """
     from ghidra_rpc.server.context import _parse_address
     from ghidra_rpc.server.tools._common import (
@@ -335,6 +337,18 @@ def _handle_assemble(ctx, args: dict) -> dict:
         from ghidra.app.plugin.assembler import Assemblers
 
         asm = Assemblers.getAssembler(pi.program)
+        listing = pi.program.getListing()
+
+        # Patching clears every instruction it touches, whole.
+        clobbered = listing.getInstructionContaining(addr)
+        if clobbered is not None and not clobbered.getAddress().equals(addr):
+            raise ValueError(
+                f"{_fmt_address(addr)} is inside the instruction '{clobbered}' "
+                f"at {_fmt_address(clobbered.getAddress())}, which assembling "
+                f"here would destroy. Assemble from its start, or "
+                f"clear-data-range it first."
+            )
+        old_extents = _instruction_extents(listing, addr, 16 * len(instr_lines))
 
         with ghidra_transaction(
             pi.program, f"ghidra-rpc: assemble {len(instr_lines)} instr @ {addr}"
@@ -352,7 +366,6 @@ def _handle_assemble(ctx, args: dict) -> dict:
                 ) from e
 
         # Read back the assembled instructions
-        listing = pi.program.getListing()
         instructions = []
         current = listing.getInstructionAt(addr)
         total_bytes = 0
@@ -390,14 +403,38 @@ def _handle_assemble(ctx, args: dict) -> dict:
             if len(instructions) >= len(instr_lines):
                 break
 
-        return {
+        result = {
             "address":       _fmt_address(addr),
             "bytes_written": total_bytes,
             "hex":           "".join(all_hex),
             "instructions":  instructions,
         }
+        # The old instruction that the new code ends inside of, if any.
+        end = next((e for s, e in old_extents if s < total_bytes < e), None)
+        if end is not None:
+            result["warning"] = (
+                f"The new code ends inside an old instruction: "
+                f"{end - total_bytes} leftover byte(s) at "
+                f"{_fmt_address(addr.add(total_bytes))} are now undefined. "
+                f"Pad with NOPs, or define-code there."
+            )
+        return result
 
     return _commit(ctx, pi, do_assemble)
+
+
+def _instruction_extents(listing, addr, span: int) -> list[tuple[int, int]]:
+    """(start, end) offsets from *addr* of the instructions that start within
+    *span* bytes of it."""
+    extents = []
+    for insn in listing.getInstructions(addr, True):
+        if not insn.getAddress().hasSameAddressSpace(addr):
+            break
+        start = int(insn.getAddress().subtract(addr))
+        if start >= span:
+            break
+        extents.append((start, start + insn.getLength()))
+    return extents
 
 
 register_handler("assemble", _handle_assemble)
