@@ -3230,6 +3230,36 @@ class TestEquates:
         assert "NOT_IN_ENUM" in str(exc)
 
 
+    def test_set_equate_rejects_a_value_the_operand_does_not_have(self, daemon, scratch):
+        sock, binary = daemon["sock"], scratch["name"]
+        addr = self._loop_bound(daemon, scratch)
+        for operand, value in ((1, 7), (5, 6)):
+            name = f"GRPC_NOPE_{uuid.uuid4().hex[:6]}"
+            exc = rpc_error(sock, "set_equate", {
+                "binary": binary, "address": addr, "equate_name": name,
+                "value": value, "operand_index": operand,
+            })
+            assert "does not contain" in str(exc) and "1: [6]" in str(exc)
+            everywhere = rpc(sock, "list_equates", {"binary": binary})["result"]["equates"]
+            assert name not in [e["name"] for e in everywhere]
+
+    def test_set_equate_accepts_the_unsigned_form_of_a_negative_operand(self, daemon, typed):
+        """The displacement in [RBP + -0x4] is a 64-bit -4.  Not on ``scratch``:
+        TestAssemble reads sum_array's operands back as assembler source."""
+        sock, binary = daemon["sock"], typed["name"]
+        insn = next(i for i in _insns(daemon, binary, typed["funcs"]["sum_array"], 20)
+                    if i["operands"].startswith("dword ptr [RBP + -0x4]"))
+        name = f"GRPC_NEG_{uuid.uuid4().hex[:6]}"
+        result = rpc(sock, "set_equate", {
+            "binary": binary, "address": insn["address"], "equate_name": name,
+            "value": 0xfffffffffffffffc, "operand_index": 0,
+        })["result"]
+        assert (result["value"], result["verified"]) == (-4, True)
+        listing = rpc(sock, "disassemble", {
+            "binary": binary, "address": insn["address"], "count": 1})["result"]["listing"]
+        assert name in listing
+
+
 # ── data types: sizes, arrays, strings, in-place replacement ──────────────────
 
 @pytest.fixture(scope="module")

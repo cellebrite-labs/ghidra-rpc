@@ -1271,7 +1271,8 @@ def set_equate(
 
     Creates the equate in the program's EquateTable if it does not exist,
     then attaches it to the instruction operand at OPERAND_INDEX (default 1).
-    VALUE is the scalar integer the operand must equal (hex like 0x81 is OK).
+    VALUE is the scalar integer the operand must contain (hex like 0x81 is OK);
+    any other value is an error listing the scalars that are there.
 
     When --enum-path is given (or auto-detected), the equate is formally
     linked to the enum type so Ghidra renders the name in the listing and

@@ -675,12 +675,48 @@ def _handle_create_enum(ctx, args: dict) -> dict:
 
 # ── set-equate ────────────────────────────────────────────────────────────────
 
+def _operand_scalars(program, addr) -> list[list]:
+    """The scalars in each operand of the code unit at *addr*, in operand order.
+
+    Defined data counts as one operand holding its value.
+    """
+    from ghidra.program.model.listing import Instruction
+    from ghidra.program.model.scalar import Scalar
+
+    unit = program.getListing().getCodeUnitAt(addr)
+    if isinstance(unit, Instruction):
+        # getOpObjects() also covers displacements in memory operands, which
+        # getScalar() misses.
+        return [[o for o in unit.getOpObjects(i) if isinstance(o, Scalar)]
+                for i in range(unit.getNumOperands())]
+    if unit is not None and unit.isDefined():
+        return [[v for v in (unit.getValue(),) if isinstance(v, Scalar)]]
+    raise ValueError(
+        f"No instruction or defined data starts at {_fmt_address(addr)}."
+    )
+
+
+def _scalar_match(scalar, value: int):
+    """The equate value that makes the listing show *value* on *scalar*, or None.
+
+    Ghidra only matches an equate against the scalar's own reading of its bits,
+    so ``0xffffffff`` on a signed 32-bit operand has to be stored as ``-1``.
+    """
+    signed, unsigned = int(scalar.getSignedValue()), int(scalar.getUnsignedValue())
+    # A 64-bit unsigned value comes back through a signed Java long.
+    unsigned &= (1 << max(scalar.bitLength(), 1)) - 1
+    if value not in (signed, unsigned):
+        return None
+    return signed if value == signed else int(scalar.getValue())
+
+
 def _handle_set_equate(ctx, args: dict) -> dict:
     """Apply an equate (named scalar constant) to an instruction operand.
 
     Creates the equate in the program's EquateTable if it does not exist,
     then adds a reference from the instruction at ``address`` operand index
-    ``operand_index`` (default 1, the immediate operand).
+    ``operand_index`` (default 1, the immediate operand).  Fails unless that
+    operand contains the value.
 
     If ``enum_path`` is provided (e.g. ``MyEnum``) the equate name must
     exactly match an entry name in that enum so Ghidra links the equate to
@@ -706,6 +742,21 @@ def _handle_set_equate(ctx, args: dict) -> dict:
         addr         = _parse_address(pi.program, address_str)
         equate_table = pi.program.getEquateTable()
         dtm          = pi.program.getDataTypeManager()
+
+        operands = _operand_scalars(pi.program, addr)
+        in_range = 0 <= operand_index < len(operands)
+        stored_value = next(
+            (m for m in (_scalar_match(s, equate_value)
+                         for s in (operands[operand_index] if in_range else []))
+             if m is not None), None)
+        if stored_value is None:
+            found = {i: [int(s.getValue()) for s in scalars]
+                     for i, scalars in enumerate(operands) if scalars}
+            raise ValueError(
+                f"Operand {operand_index} at {_fmt_address(addr)} does not "
+                f"contain the value {equate_value}. "
+                f"Scalars by operand index: {found or 'none'}."
+            )
 
         # Resolve enum type for linking (if requested or auto-detectable).
         enum_uid = None
@@ -755,25 +806,10 @@ def _handle_set_equate(ctx, args: dict) -> dict:
 
         # Re-use an existing equate with the same name+value, else create.
         equate = equate_table.getEquate(equate_name)
-        if equate is None:
-            with ghidra_transaction(
-                pi.program,
-                f"ghidra-rpc: create equate {equate_name}={equate_value}",
-            ):
-                # Try the 3-arg form (enum-linked) first; fall back to 2-arg.
-                if enum_uid is not None:
-                    try:
-                        equate = equate_table.createEquate(
-                            equate_name, equate_value, enum_uid
-                        )
-                    except Exception:
-                        equate = equate_table.createEquate(equate_name, equate_value)
-                else:
-                    equate = equate_table.createEquate(equate_name, equate_value)
-        elif equate.getValue() != equate_value:
+        if equate is not None and equate.getValue() != stored_value:
             raise ValueError(
                 f"Equate '{equate_name}' already exists with value "
-                f"{equate.getValue()}, not {equate_value}. "
+                f"{equate.getValue()}, not {stored_value}. "
                 f"Choose a different name or use the matching value."
             )
 
@@ -781,15 +817,27 @@ def _handle_set_equate(ctx, args: dict) -> dict:
             pi.program,
             f"ghidra-rpc: set equate {equate_name} @ {addr}[{operand_index}]",
         ):
+            if equate is None:
+                # Try the 3-arg form (enum-linked) first; fall back to 2-arg.
+                if enum_uid is not None:
+                    try:
+                        equate = equate_table.createEquate(
+                            equate_name, stored_value, enum_uid
+                        )
+                    except Exception:
+                        equate = equate_table.createEquate(equate_name, stored_value)
+                else:
+                    equate = equate_table.createEquate(equate_name, stored_value)
             equate.addReference(addr, operand_index)
 
+        attached = equate_table.getEquates(addr, operand_index)
         return {
             "address":        _fmt_address(addr),
             "operand_index":  operand_index,
             "equate_name":    equate_name,
-            "value":          equate_value,
+            "value":          stored_value,
             "enum_linked":    enum_uid is not None,
-            "verified":       True,
+            "verified":       equate_name in [str(e.getName()) for e in attached],
         }
 
     return _commit(ctx, pi, do_set)

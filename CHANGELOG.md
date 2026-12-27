@@ -31,6 +31,8 @@
   at the next instruction when the address is inside one. It previously skipped
   ahead to the next instruction, or called undefined code bytes "a data section".
 - **Breaking:** the `unicode`/`wstring` type is UTF-16. `unicode32` is UTF-32.
+- **Breaking:** `set-equate` with a value the operand doesn't contain is now an
+  error.
 - `--analysis-timeout` cancels analysis through its task monitor and waits for
   the current analyzer to stop before saving.
 
@@ -56,6 +58,8 @@
   place, keeping the fields, data and signatures that use it. A `warning` names
   struct fields and applied data with no room to grow.
 - `int[2][3]` created `int[3][2]`.
+- `set-equate` accepts the unsigned form of a negative operand, and reads back
+  `verified`.
 - `modify-struct --field-offset` and the `set-processor-context` value accept hex.
 - SKILL.md's ARM Thumb recovery workflow now includes the re-disassembly step.
 - Docs and `--help`: corrected the Ghidra and Java minimums, output shapes, default
