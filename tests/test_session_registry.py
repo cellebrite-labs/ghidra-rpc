@@ -10,6 +10,7 @@ These tests cover:
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -225,6 +226,29 @@ class TestRegistry:
     def test_unregister_when_no_registry_file_is_noop(self, tmp_path):
         """Calling unregister before the registry file has ever been written is safe."""
         unregister(tmp_path / "nobody.gpr")
+
+    def test_unusable_state_directory_is_not_fatal(self, tmp_path, monkeypatch):
+        """The registry is best effort: a daemon starts and stops without it."""
+        blocker = tmp_path / "file"
+        blocker.write_text("")
+        monkeypatch.setenv("GHIDRA_RPC_STATE_DIR", str(blocker / "state"))
+        register(_make_session(tmp_path))
+        unregister(tmp_path / "proj.gpr")
+        assert load_all() == []
+
+    @pytest.mark.skipif(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0,
+                        reason="needs POSIX permissions and a user they apply to")
+    def test_inaccessible_state_directory_is_not_fatal(self, tmp_path, monkeypatch):
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        monkeypatch.setenv("GHIDRA_RPC_STATE_DIR", str(locked / "state"))
+        locked.chmod(0)
+        try:
+            register(_make_session(tmp_path))
+            unregister(tmp_path / "proj.gpr")
+            assert load_all() == []
+        finally:
+            locked.chmod(0o700)
 
 
 # ─── _discover_instances ──────────────────────────────────────────────────────

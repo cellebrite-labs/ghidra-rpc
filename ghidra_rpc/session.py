@@ -166,10 +166,10 @@ def _registry_path() -> Path:
 def register(session: Session) -> None:
     """Upsert a session into the global registry (lock-protected, non-fatal)."""
     path = _registry_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
     digest = _project_hash(session.project_gpr)
     entry = session.to_dict()
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         with _registry_lock(path):
             with open(path, "a+", encoding="utf-8") as fh:
                 fh.seek(0)
@@ -189,10 +189,10 @@ def register(session: Session) -> None:
 def unregister(gpr: Path) -> None:
     """Remove a session from the global registry (lock-protected, non-fatal)."""
     path = _registry_path()
-    if not path.exists():
-        return
     digest = _project_hash(gpr)
     try:
+        if not path.exists():   # raises if the directory isn't accessible
+            return
         with _registry_lock(path):
             with open(path, "r+", encoding="utf-8") as fh:
                 content = fh.read()
@@ -213,9 +213,9 @@ def unregister(gpr: Path) -> None:
 def load_all() -> list["Session"]:
     """Return all sessions from the global registry (empty list on any error)."""
     path = _registry_path()
-    if not path.exists():
-        return []
     try:
+        if not path.exists():
+            return []
         with _registry_lock(path):
             content = path.read_text(encoding="utf-8")
             registry = json.loads(content) if content.strip() else {}
