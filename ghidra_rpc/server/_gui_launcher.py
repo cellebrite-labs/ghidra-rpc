@@ -4,12 +4,63 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import logging
 import sys
 import threading
 import time
 from pathlib import Path
 
+import pyghidra
 from pyghidra.launcher import PyGhidraLauncher, _PyGhidraStdOut
+
+logger = logging.getLogger(__name__)
+
+
+def _bundled_pyghidra_version(install_dir: Path) -> str | None:
+    """Version of the pyghidra wheel shipped inside the Ghidra install, if any."""
+    dist = Path(install_dir) / "Ghidra" / "Features" / "PyGhidra" / "pypkg" / "dist"
+    for wheel in dist.glob("pyghidra-*.whl"):
+        return wheel.name.split("-")[1]
+    return None
+
+
+def _guard_pyghidra_plugin(install_dir: Path) -> None:
+    """Keep a failing PyGhidraPlugin from blocking the GUI with an error dialog.
+
+    pyghidra registers a Python callback that sets up the interpreter console
+    whenever a tool enables PyGhidraPlugin (a fresh CodeBrowser does).  With a
+    pyghidra that doesn't match the Ghidra install the callback can raise, and
+    Ghidra reports that in a modal dialog.  Wrap the callback so the tool opens
+    with that console inert instead.
+
+    ``setInitializer`` refuses to replace a callback, hence the reflection.
+    """
+    from ghidra.pyghidra import PyGhidraPlugin
+    from java.util.function import Consumer  # type: ignore
+
+    field = PyGhidraPlugin.class_.getDeclaredField("initializer")
+    field.setAccessible(True)
+    original = field.get(None)
+    if original is None:
+        return
+    # JPype unwraps its own proxies, giving back the plain Python callback.
+    original = getattr(original, "accept", original)
+
+    def init_plugin(plugin):
+        try:
+            original(plugin)
+        except Exception:
+            bundled = _bundled_pyghidra_version(install_dir)
+            logger.warning(
+                "Ghidra's PyGhidra console is unavailable: it failed to initialise "
+                "with pyghidra %s. ghidra-rpc commands are unaffected. To get the console, "
+                "install the version this Ghidra ships: pyghidra%s",
+                pyghidra.__version__,
+                f"=={bundled}" if bundled else "",
+                exc_info=True,
+            )
+
+    field.set(None, Consumer @ init_plugin)
 
 
 class GuiRpcLauncher(PyGhidraLauncher):
@@ -40,6 +91,11 @@ class GuiRpcLauncher(PyGhidraLauncher):
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(appid)
 
         Runtime.getRuntime().addShutdownHook(Thread(self._is_exiting.set))
+
+        try:
+            _guard_pyghidra_plugin(self.install_dir)
+        except Exception:
+            logger.warning("Could not guard PyGhidraPlugin", exc_info=True)
 
         # Pass the .gpr path as the first argument so GhidraRun opens the right
         # project from the start instead of auto-restoring the last-used one.

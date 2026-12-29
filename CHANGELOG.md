@@ -54,6 +54,9 @@
 
 - `retype-variable` and `batch-edit-variable` report typedefs and structs by name in
   `old_type`/`new_type`, not as `typedef uint32_t uint` or a full field listing.
+- GUI-mode `load` no longer hangs at "importing" when the installed `pyghidra` is
+  too old for the Ghidra install (e.g. 2.2.1 with Ghidra 12.x); the PyGhidra
+  console is disabled and the daemon log names the version to install.
 - `status` no longer blocks for 120 s behind a running command and then
   reports `binaries: null`.
 - A socket timeout now says what the daemon is busy with, instead of only

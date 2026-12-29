@@ -1,7 +1,8 @@
 """Unit tests for GUI-mode calls not blocking on Ghidra's modal dialogs.
 
-Both bugs were found verifying Ghidra 12.2 and reproduce on 12.0.4/12.1 too;
-each left the daemon stuck until someone clicked a dialog on the desktop.
+Each left the daemon stuck until someone clicked a dialog on the desktop.  The
+first two reproduce on Ghidra 12.0.4, 12.1 and 12.2; the third dialog was seen on
+12.1, and its initializer fails the same way on 12.0.4 and 12.2.
 
 * ``GuiContext.load_binary`` opens the imported program in CodeBrowser, which
   shows a modal "Analyze now?" dialog on the Swing thread for an unanalyzed
@@ -11,10 +12,15 @@ each left the daemon stuck until someone clicked a dialog on the desktop.
 * Every ``load`` launches its own CodeBrowser; closing the project with more
   than one changed instance makes Ghidra ask "Save Tool Changes?".  ``close``
   marks such duplicate instances unchanged before requesting the shutdown.
+* A fresh CodeBrowser enables PyGhidraPlugin, whose Python initializer raises
+  when pyghidra is too old for the Ghidra install; Ghidra shows the failure in a
+  modal.  ``_guard_pyghidra_plugin`` turns it into a log warning.
 
 Ghidra classes are faked (no Ghidra needed).
 """
 
+import importlib
+import logging
 import sys
 import threading
 import types
@@ -243,3 +249,159 @@ class TestCloseClearsToolPrompts:
         ctx.close()
 
         assert events == ["shutdown"]
+
+
+class _FakeConsumer(type):
+    """Stands in for java.util.function.Consumer: ``Consumer @ fn`` is just fn."""
+
+    def __matmul__(cls, fn):
+        return fn
+
+
+class Consumer(metaclass=_FakeConsumer):
+    pass
+
+
+@pytest.fixture
+def gui_launcher(monkeypatch):
+    """``_gui_launcher`` imported against a fake pyghidra (CI doesn't install it)."""
+    _install_fake_modules(
+        monkeypatch,
+        {
+            "pyghidra": {},
+            "pyghidra.launcher": {
+                "PyGhidraLauncher": type("PyGhidraLauncher", (), {}),
+                "_PyGhidraStdOut": lambda stream: stream,
+            },
+        },
+    )
+    sys.modules["pyghidra"].__version__ = "2.2.1"
+    name = "ghidra_rpc.server._gui_launcher"
+    monkeypatch.delitem(sys.modules, name, raising=False)
+    module = importlib.import_module(name)
+    yield module
+    sys.modules.pop(name, None)
+
+
+def _fake_pyghidra_plugin(monkeypatch, initializer):
+    """Install a fake PyGhidraPlugin; returns the dict holding its initializer."""
+    state = {"initializer": initializer}
+    field = types.SimpleNamespace(
+        setAccessible=lambda flag: None,
+        get=lambda obj: state["initializer"],
+        set=lambda obj, value: state.update(initializer=value),
+    )
+    plugin_class = types.SimpleNamespace(
+        class_=types.SimpleNamespace(getDeclaredField=lambda name: field)
+    )
+    _install_fake_modules(
+        monkeypatch,
+        {
+            "ghidra.pyghidra": {"PyGhidraPlugin": plugin_class},
+            "java.util.function": {"Consumer": Consumer},
+        },
+    )
+    return state
+
+
+def _fake_install(tmp_path, wheel: str | None):
+    dist = tmp_path / "Ghidra" / "Features" / "PyGhidra" / "pypkg" / "dist"
+    dist.mkdir(parents=True)
+    (dist / "jpype1-1.5.2-cp313-cp313-win_amd64.whl").touch()
+    if wheel:
+        (dist / wheel).touch()
+    return tmp_path
+
+
+class TestGuardPyGhidraPlugin:
+    def test_failing_initializer_is_logged_not_raised(self, gui_launcher, monkeypatch, tmp_path, caplog):
+        def broken(plugin):
+            raise TypeError("No matching overloads found")
+
+        state = _fake_pyghidra_plugin(monkeypatch, broken)
+        install = _fake_install(tmp_path, "pyghidra-3.1.0-py3-none-any.whl")
+
+        gui_launcher._guard_pyghidra_plugin(install)
+        with caplog.at_level(logging.WARNING):
+            state["initializer"]("plugin")  # must not raise
+
+        assert "with pyghidra 2.2.1" in caplog.text
+        assert "pyghidra==3.1.0" in caplog.text
+        assert "No matching overloads found" in caplog.text
+
+    def test_working_initializer_still_runs(self, gui_launcher, monkeypatch, tmp_path, caplog):
+        seen = []
+        state = _fake_pyghidra_plugin(monkeypatch, seen.append)
+
+        gui_launcher._guard_pyghidra_plugin(tmp_path)
+        state["initializer"]("plugin")
+
+        assert seen == ["plugin"]
+        assert caplog.text == ""
+
+    def test_java_consumer_initializer(self, gui_launcher, monkeypatch, tmp_path):
+        seen = []
+        state = _fake_pyghidra_plugin(
+            monkeypatch, types.SimpleNamespace(accept=seen.append)
+        )
+
+        gui_launcher._guard_pyghidra_plugin(tmp_path)
+        state["initializer"]("plugin")
+
+        assert seen == ["plugin"]
+
+    def test_no_initializer_registered(self, gui_launcher, monkeypatch, tmp_path):
+        state = _fake_pyghidra_plugin(monkeypatch, None)
+
+        gui_launcher._guard_pyghidra_plugin(tmp_path)
+
+        assert state["initializer"] is None
+
+    def test_bundled_version(self, gui_launcher, tmp_path):
+        assert gui_launcher._bundled_pyghidra_version(tmp_path) is None
+        install = _fake_install(tmp_path, "pyghidra-3.2.0-py3-none-any.whl")
+        assert gui_launcher._bundled_pyghidra_version(install) == "3.2.0"
+
+
+class TestLaunchGuardsBeforeGhidraStarts:
+    @pytest.mark.parametrize("guard_fails", [False, True])
+    def test_order_and_failure_tolerance(self, gui_launcher, monkeypatch, tmp_path, guard_fails):
+        events = []
+
+        class _Thread:
+            def __init__(self, target):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        runtime = types.SimpleNamespace(addShutdownHook=lambda t: None)
+        _install_fake_modules(
+            monkeypatch,
+            {
+                "ghidra": {
+                    "Ghidra": types.SimpleNamespace(main=lambda a: events.append("main"))
+                },
+                "java.lang": {
+                    "Runtime": types.SimpleNamespace(getRuntime=lambda: runtime),
+                    "Thread": _Thread,
+                },
+            },
+        )
+
+        def guard(install_dir):
+            events.append(("guard", install_dir))
+            if guard_fails:
+                raise RuntimeError("no such field")
+
+        monkeypatch.setattr(gui_launcher, "_guard_pyghidra_plugin", guard)
+        monkeypatch.setattr(gui_launcher.sys, "platform", "linux")
+        launcher = gui_launcher.GuiRpcLauncher.__new__(gui_launcher.GuiRpcLauncher)
+        launcher.install_dir = tmp_path
+        launcher.project_gpr_path = tmp_path / "p.gpr"
+        launcher.args = []
+        launcher._is_exiting = threading.Event()
+
+        launcher._launch()
+
+        assert events == [("guard", tmp_path), "main"]

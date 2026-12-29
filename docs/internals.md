@@ -285,9 +285,9 @@ registry file in tests. Any test that exercises `list-instances`/`stop --all` (o
 on the host. See `tests/test_session_registry.py`'s `isolate_registry` fixtures for the
 pattern.
 
-### 16. GUI-mode modal dialogs ("Analyze now?", "Save Tool Changes?")
+### 16. GUI-mode modal dialogs ("Analyze now?", "Save Tool Changes?", PyGhidraPlugin)
 Ghidra's modal dialogs run on the Swing event thread; with nobody at the keyboard they
-stall the daemon until clicked. Two have been hit, both on Ghidra 12.0.4, 12.1 and 12.2.
+stall the daemon until clicked. Three have been hit, the first two on Ghidra 12.0.4, 12.1 and 12.2.
 
 **"Analyze now?" on `load`.** Opening an unanalyzed program in CodeBrowser makes
 `AutoAnalysisPlugin.postProgramActivated` call `AutoAnalysisManager.askToAnalyze`, a
@@ -312,6 +312,18 @@ lone changed instance silently, but for several instances of one tool it calls
 `setConfigChanged(False)` on every instance of any tool template that has more than one
 running, on the Swing thread, right before `request_shutdown`. A single instance is left
 alone so its layout is still saved as before.
+
+**"Initializing PyGhidraPlugin failed" on `load`.** A CodeBrowser without saved tool
+settings enables PyGhidraPlugin, which calls the Python initializer that pyghidra
+registered at startup. pyghidra 2.2.1 calls `GhidraScript.set(GhidraState, PrintWriter)`
+there, an overload Ghidra 12.x no longer has, and `PluginTool.restoreFromXml` reports the
+exception in a modal dialog (seen on 12.1; the initializer fails the same way on 12.0.4
+and 12.2). `_guard_pyghidra_plugin` in `_gui_launcher.py` replaces the
+private static `PyGhidraPlugin.initializer` (`setInitializer` refuses a second call) with
+a wrapper that logs the exception. It guards on the failure, not on a version comparison,
+because GUI mode otherwise works with a mismatched pyghidra. A profile whose saved
+CodeBrowser has `<EXCLUDE CLASS="ghidra.pyghidra.PyGhidraPlugin" />` never enables the
+plugin, so reproducing this needs a fresh profile (set `XDG_CONFIG_HOME`).
 
 To diagnose a hung GUI daemon: `jcmd <pid> Thread.print` and read `AWT-EventQueue-0`.
 

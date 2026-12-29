@@ -124,6 +124,25 @@ matters). In GUI mode, look for an open dialog in Ghidra; to
 confirm, run `jcmd <daemon-pid> Thread.print` and check what `AWT-EventQueue-0` is blocked
 on (`ghidra-rpc list-instances` shows the pid, even while `load` is still running).
 
+## PyGhidra Console Unavailable in GUI Mode
+
+**Symptom**: The daemon log says `Ghidra's PyGhidra console is unavailable: it failed to
+initialise with pyghidra X`, and the PyGhidra window in CodeBrowser doesn't respond.
+
+**Cause**: The installed `pyghidra` doesn't match the one the Ghidra install ships (e.g.
+pyghidra 2.2.1 with Ghidra 12.x). `ghidra-rpc` commands are not affected. In v0.3.0 and
+earlier, the same mismatch made GUI-mode `load` hang at "importing" behind an
+"Initializing PyGhidraPlugin failed" dialog.
+
+**Fix**: Only needed if you want that console. Install the version named in the log message
+into the environment `ghidra-rpc` runs from, then restart the daemon:
+```bash
+uv pip install "pyghidra==3.1.0"
+```
+Ghidra 12.0.4 ships pyghidra 3.0.2, 12.1 ships 3.1.0 and 12.2 ships 3.2.0. pyghidra 3.0.2
+and 3.1.0 require JPype 1.5.2, which has no prebuilt wheel for Python 3.14; use Python 3.13
+or older with them.
+
 ## "Binary not found" After Restart
 
 **Symptom**: Commands that worked before fail with "Binary not found" after daemon restart.
