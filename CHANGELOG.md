@@ -79,6 +79,7 @@
 - `batch-rename` no longer renames a function whose namespace is rejected.
 - `set-equate` accepts the unsigned form of a negative operand, and reads back
   `verified`.
+- `xrefs-to` returned `0xEntry Point` as an address; it is now `Entry Point`.
 - `find-bytes` reported `truncated: true` when the matches exactly filled the limit.
 - `modify-struct --field-offset` and the `set-processor-context` value accept hex.
 - SKILL.md's ARM Thumb recovery workflow now includes the re-disassembly step.

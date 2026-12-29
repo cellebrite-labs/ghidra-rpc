@@ -101,6 +101,7 @@ inverse of `_parse_address()`:
 | other (`EXTERNAL`, `register`, `const`, `unique`, ...) | `EXTERNAL:00000001` | `EXTERNAL:0x00000001` |
 | overlay | `ov1::00001000` | `ov1::0x00001000` |
 | stack | `Stack[-0x10]` | `Stack[-0x10]` (unchanged) |
+| special (`Address.EXT_FROM_ADDRESS`) | `Entry Point` | `Entry Point` (unchanged; not an address) |
 
 Ghidra's zero-padding is kept, so `0x00101139` lines up with `FUN_00101139`.
 `AddressFactory.getAddress()` itself accepts `0x` and `space:`/`overlay::`

@@ -174,7 +174,8 @@ error lists them with their qualified names and addresses; pass one of those ins
 
 **Addresses.** Every address in command output is `0x`-prefixed (`0x00101139`;
 non-default spaces keep their qualifier: `EXTERNAL:0x00000001`, overlays `ov1::0x00001000`;
-stack offsets stay `Stack[-0x10]`). Pass them back verbatim. Only `0x`-prefixed input is
+stack offsets stay `Stack[-0x10]`; `xrefs-to` shows `Entry Point` as the source of a reference
+from outside the program). Pass them back verbatim. Only `0x`-prefixed input is
 treated as an address — bare hex like `00101139` is a name query and will not match
 auto-named `FUN_00101139`.
 

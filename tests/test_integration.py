@@ -3587,6 +3587,13 @@ class TestNameLookup:
             "binary": named["name"], "query": "open"})["result"]["symbols"]
         assert [s["name"] for s in found] == ["Net::Conn::open", "Net::File::open", "a_open_mode"]
 
+    def test_reference_from_outside_the_program(self, daemon):
+        """The loader marks the entry point as referenced from outside."""
+        sock, binary = daemon["sock"], daemon["short_name"]
+        xrefs = rpc(sock, "xrefs_to", {"binary": binary, "target": "_start"})["result"]["xrefs"]
+        [outside] = [x for x in xrefs if "Entry Point" in x["from_address"]]
+        assert (outside["from_address"], outside["from_function"]) == ("Entry Point", None)
+
     def test_find_bytes_with_exactly_limit_matches(self, daemon):
         sock, binary = daemon["sock"], daemon["short_name"]
         def find(limit):

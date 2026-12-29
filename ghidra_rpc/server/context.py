@@ -1099,13 +1099,18 @@ def _fmt_address(addr) -> str | None:
       other spaces      register:0x00000020, EXTERNAL:0x00000001
       overlay spaces    ov1::0x00001000
       stack             Stack[-0x10]       (Ghidra's own form, unchanged)
+      not an address    Entry Point        (where a reference from outside the
+                                            program comes from; unchanged)
     """
     if addr is None:
         return None
     s = str(addr)
-    if addr.getAddressSpace().isStackSpace():
+    space = addr.getAddressSpace()
+    if space.isStackSpace():
         return s
     offset = str(addr.toString(False))
+    if offset == str(space.getName()):   # ghidra's SpecialAddress
+        return s
     if not s.endswith(offset):
         return s
     return f"{s[:len(s) - len(offset)]}0x{offset}"

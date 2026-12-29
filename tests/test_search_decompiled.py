@@ -31,6 +31,9 @@ def fake_ghidra_util_task(monkeypatch):
 
 
 class _FakeAddressSpace:
+    def getName(self):
+        return "ram"
+
     def isStackSpace(self):
         return False
 

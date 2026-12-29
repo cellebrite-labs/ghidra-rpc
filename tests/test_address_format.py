@@ -16,8 +16,11 @@ from ghidra_rpc.server.context import _fmt_address, _looks_like_address
 
 
 class _FakeSpace:
-    def __init__(self, stack=False):
-        self._stack = stack
+    def __init__(self, stack=False, name="ram"):
+        self._stack, self._name = stack, name
+
+    def getName(self):
+        return self._name
 
     def isStackSpace(self):
         return self._stack
@@ -27,8 +30,8 @@ class _FakeAddress:
     """Stand-in for a Ghidra Address: str() is the space-qualified form,
     toString(False) the bare offset, mirroring GenericAddress."""
 
-    def __init__(self, full, offset, stack=False):
-        self._full, self._offset, self._space = full, offset, _FakeSpace(stack)
+    def __init__(self, full, offset, stack=False, space="ram"):
+        self._full, self._offset, self._space = full, offset, _FakeSpace(stack, space)
 
     def getAddressSpace(self):
         return self._space
@@ -55,6 +58,11 @@ class TestFmtAddress:
     def test_stack_unchanged(self):
         addr = _FakeAddress("Stack[-0x10]", "Stack[-0x10]", stack=True)
         assert _fmt_address(addr) == "Stack[-0x10]"
+
+    def test_special_address_is_not_given_a_0x_prefix(self):
+        """Address.EXT_FROM_ADDRESS prints its space's name either way."""
+        assert _fmt_address(_FakeAddress(
+            "Entry Point", "Entry Point", space="Entry Point")) == "Entry Point"
 
     def test_none(self):
         assert _fmt_address(None) is None
