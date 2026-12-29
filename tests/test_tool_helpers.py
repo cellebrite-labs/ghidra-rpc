@@ -29,7 +29,10 @@ from ghidra_rpc.server.context import ProgramInfo
 from ghidra_rpc.server.tools.modifications import _sanitize_signature, _signature_matches
 from ghidra_rpc.server.tools.navigation import _handle_goto
 from ghidra_rpc.server.tools._common import _c_integer_type, _strip_c_qualifiers
-from ghidra_rpc.server.tools.search import _normalize_byte_pattern
+from ghidra_rpc.server.tools.search import (
+    _handle_search_symbols,
+    _normalize_byte_pattern,
+)
 from ghidra_rpc.server.tools.version_tracking import (
     _handle_decompile_all,
     _handle_function_diff,
@@ -369,6 +372,37 @@ class TestCTypeSpellings:
         """Only the outermost ones: resolving "char const *" strips the "*",
         then resolves "char const"."""
         assert _strip_c_qualifiers(spelling) == expected
+
+
+# ── symbols ranking ───────────────────────────────────────────────────────────
+
+class TestSearchHandlers:
+    def _symbols(self, *full_names):
+        syms = []
+        for i, full in enumerate(full_names):
+            sym = MagicMock()
+            sym.getName.side_effect = lambda q=False, full=full: full if q else full.split("::")[-1]
+            sym.getAddress.return_value.getAddressSpace.return_value.isStackSpace.return_value = True
+            sym.getAddress.return_value.__str__ = lambda _self, i=i: f"addr{i}"
+            syms.append(sym)
+        ctx = MagicMock()
+        ctx.get_program.return_value.program.getSymbolTable.return_value \
+            .getAllSymbols.return_value = syms
+        return ctx
+
+    def test_exact_names_come_first(self):
+        ctx = self._symbols("_ZN3Net4openEv", "openssl_init", "Net::Conn::open", "do_open",
+                            "open::helper", "open")
+        found = _handle_search_symbols(ctx, {"query": "Open"})
+        assert [s["name"] for s in found["symbols"]] == [
+            "open", "Net::Conn::open", "openssl_init", "_ZN3Net4openEv", "do_open", "open::helper"]
+        assert set(found["symbols"][0]) == {"name", "address", "type"}
+
+    def test_pages_do_not_overlap_when_names_repeat(self):
+        ctx = self._symbols(*["dup"] * 5)
+        pages = [_handle_search_symbols(ctx, {"query": "dup", "limit": 2, "offset": o})["symbols"]
+                 for o in (0, 2, 4)]
+        assert [s["address"] for page in pages for s in page] == [f"addr{i}" for i in range(5)]
 
 
 # ── set_function_signature read-back ──────────────────────────────────────────

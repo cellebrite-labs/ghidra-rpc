@@ -3544,7 +3544,8 @@ def named(daemon, tmp_path_factory):
     for func, ns in (("stack_push", "Net::Conn"), ("stack_pop", "Net::File")):
         rpc(sock, "rename_function", {
             "binary": binary, "target": func, "new_name": "open", "namespace": ns})
-    copy["dup"] = _unlabelled_addresses(daemon, binary, 2)
+    *copy["dup"], other = _unlabelled_addresses(daemon, binary, 3)
+    rpc(sock, "create_label", {"binary": binary, "address": other, "name": "a_open_mode"})
     for addr in copy["dup"]:
         rpc(sock, "create_label", {"binary": binary, "address": addr, "name": "dup_label"})
     return copy
@@ -3580,6 +3581,11 @@ class TestNameLookup:
         assert len(imports) > 3
         for imported in imports:
             rpc(sock, "xrefs_to", {"binary": binary, "target": imported["name"]})
+
+    def test_symbols_lists_exact_names_first(self, daemon, named):
+        found = rpc(daemon["sock"], "symbols", {
+            "binary": named["name"], "query": "open"})["result"]["symbols"]
+        assert [s["name"] for s in found] == ["Net::Conn::open", "Net::File::open", "a_open_mode"]
 
 
 # ── symbols and batch edits ───────────────────────────────────────────────────

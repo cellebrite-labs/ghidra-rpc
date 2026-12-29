@@ -211,6 +211,16 @@ def _handle_search_strings(ctx, args: dict) -> dict:
     return {"strings": results, "count": len(results)}
 
 
+def _symbol_rank(query_norm: str, name: str, full_name: str) -> int:
+    """Sort key for a symbol that matches *query_norm*; lower is better."""
+    name = _normalize_symbol_query(name)
+    if _normalize_symbol_query(full_name) == query_norm:
+        return 0
+    if name == query_norm:
+        return 1
+    return 2 if name.startswith(query_norm) else 3
+
+
 def _handle_search_symbols(ctx, args: dict) -> dict:
     """Search for symbols in a binary by name substring."""
     binary = args.get("binary", "")
@@ -223,7 +233,6 @@ def _handle_search_symbols(ctx, args: dict) -> dict:
 
     pi = ctx.get_program(binary)
     st = pi.program.getSymbolTable()
-    query_lower = query.lower()
     query_norm = _normalize_symbol_query(query)
 
     results = []
@@ -232,19 +241,17 @@ def _handle_search_symbols(ctx, args: dict) -> dict:
         full_name = str(sym.getName(True))
         if (query_norm in _normalize_symbol_query(name)
                 or query_norm in _normalize_symbol_query(full_name)):
-            results.append({
+            results.append((_symbol_rank(query_norm, name, full_name), {
                 "name": full_name,
                 "address": _fmt_address(sym.getAddress()),
                 "type": str(sym.getSymbolType()),
-            })
+            }))
 
-    # Sort by exact match first, then alphabetically
-    results.sort(key=lambda r: (
-        0 if r["name"].lower() == query_lower else 1,
-        r["name"].lower(),
-    ))
+    # Exact names first (qualified, then the last part alone), then names that
+    # start with the query, then the rest; alphabetically within each.
+    results.sort(key=lambda r: (r[0], r[1]["name"].lower(), r[1]["address"]))
 
-    paginated = results[offset:offset + limit]
+    paginated = [entry for _, entry in results[offset:offset + limit]]
     return {"symbols": paginated, "count": len(paginated), "total": len(results)}
 
 

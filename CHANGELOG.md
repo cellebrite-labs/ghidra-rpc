@@ -44,6 +44,7 @@
   (`Net::Conn::open`, or just `Conn::open`). Ambiguity errors list qualified names.
 - Type names accept C spellings: `unsigned int`, `long long`, `uint8_t`, `size_t`,
   `const char *`, `struct Foo`.
+- `symbols` lists exact names first, with or without their namespace.
 - `assemble` returns a `warning` when it leaves part of an old instruction
   undefined.
 - `--analysis-timeout` cancels analysis through its task monitor and waits for
