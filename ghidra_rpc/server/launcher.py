@@ -52,7 +52,7 @@ def create_gui_context(session: Session):
     _validate_ghidra_install()
 
     # macOS framework Python re-exec
-    _ensure_macos_framework_python()
+    _ensure_macos_framework_python(session)
 
     import pyghidra
     from pyghidra.launcher import PyGhidraLauncher
@@ -120,8 +120,12 @@ def _framework_python_path() -> Path:
     return Path(sys.base_exec_prefix) / "Resources/Python.app/Contents/MacOS/Python"
 
 
-def _ensure_macos_framework_python() -> None:
-    """Re-exec into framework Python before JVM startup when GUI mode needs it."""
+def _ensure_macos_framework_python(session: Session) -> None:
+    """Re-exec into framework Python before JVM startup when GUI mode needs it.
+
+    The new process runs the daemon module for *session*; this one's own argv
+    may be the CLI's (``ghidra-rpc start``), which that module doesn't parse.
+    """
     if sys.platform != "darwin":
         return
     if os.environ.get(_REEXEC_ENV):
@@ -131,10 +135,12 @@ def _ensure_macos_framework_python() -> None:
         return
     if Path(sys.executable).resolve() == framework_python.resolve():
         return
+    from ghidra_rpc.daemon import daemon_command_args
+
     env = os.environ.copy()
     env[_REEXEC_ENV] = "1"
     os.execve(
         str(framework_python),
-        [sys.executable, "-m", "ghidra_rpc.daemon", *sys.argv[1:]],
+        [sys.executable, "-m", "ghidra_rpc.daemon", *daemon_command_args(session)],
         env,
     )

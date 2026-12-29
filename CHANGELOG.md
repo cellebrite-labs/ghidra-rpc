@@ -87,6 +87,7 @@
 - GUI `load` saves the program after analysis and marks it analyzed.
 - An instance registry that cannot be written (`~/.local/state/ghidra-rpc` by default)
   no longer stops the daemon from starting.
+- Foreground GUI start on macOS relaunched with arguments the daemon rejected.
 - `modify-struct --field-offset` and the `set-processor-context` value accept hex.
 - SKILL.md's ARM Thumb recovery workflow now includes the re-disassembly step.
 - Docs and `--help`: corrected the Ghidra and Java minimums, output shapes, default

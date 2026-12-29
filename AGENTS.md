@@ -45,7 +45,8 @@ ghidra-rpc/
 │   │                       UNBOUNDED_COMMANDS = load/analyze wait with no timeout)
 │   ├── daemon.py         — Daemon lifecycle (start_blocking — which takes SIGINT
 │   │                       back from the JVM via _restore_sigint — start_background,
-│   │                       stop_daemon, is_running, default_start_timeout —
+│   │                       stop_daemon, is_running, daemon_command_args — the argv
+│   │                       that recreates a Session, default_start_timeout —
 │   │                       180 s GUI / 60 s headless, shared by start, restart
 │   │                       and auto-restart). stop_daemon(wait=STOP_TIMEOUT) =
 │   │                       request_stop (sends stop; the reply, or a ping
@@ -459,7 +460,8 @@ uv run ghidra-rpc decompile ls main
     auto-restart-from-a-stripped-environment case it exists for. Fixed by
     threading it through as `--ghidra-install-dir` — but the general trap
     (child re-save silently drops anything not in its own argv) applies to
-    any future field added to `Session`.
+    any future field added to `Session`: add it to `daemon_command_args()`,
+    which the macOS framework-Python relaunch uses as well.
 
 12. **`ProjectLocator.getLocation()` is URL-derived and Windows-hostile**:
     it returns a Windows drive path with a leading slash (`/C:/test/`, the

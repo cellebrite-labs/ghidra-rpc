@@ -246,6 +246,43 @@ class TestAutoRestart:
         assert "status" in str(exc_info.value)
 
 
+class TestMacosRelaunch:
+    """GUI mode on macOS replaces the process with framework Python."""
+
+    @pytest.mark.parametrize("ghidra_dir", [None, Path("/opt/ghidra")])
+    def test_relaunch_recreates_the_session(self, tmp_path, monkeypatch, ghidra_dir):
+        """`ghidra-rpc start` has its own arguments, which the daemon module
+        does not accept, so they can't be passed on."""
+        from ghidra_rpc import daemon
+        from ghidra_rpc.server import launcher
+        from ghidra_rpc.session import Session, socket_path_for_project
+
+        gpr = tmp_path / "p.gpr"
+        session = Session(mode="gui", project_gpr=gpr, ghidra_install_dir=ghidra_dir,
+                          socket_path=socket_path_for_project(gpr))
+        framework = tmp_path / "Python"
+        framework.touch()
+        calls = []
+        monkeypatch.setattr(launcher, "_framework_python_path", lambda: framework)
+        monkeypatch.setattr(launcher.os, "execve", lambda *args: calls.append(args))
+        monkeypatch.delenv(launcher._REEXEC_ENV, raising=False)
+        monkeypatch.delenv("GHIDRA_INSTALL_DIR", raising=False)
+        monkeypatch.setattr(sys, "argv", ["ghidra-rpc", "start", "--project", str(gpr)])
+
+        with monkeypatch.context() as mac:   # sys is shared: only for this call
+            mac.setattr(launcher.sys, "platform", "darwin")
+            launcher._ensure_macos_framework_python(session)
+
+        [(path, argv, env)] = calls
+        assert path == str(framework) and env[launcher._REEXEC_ENV]
+        assert argv[:3] == [sys.executable, "-m", "ghidra_rpc.daemon"]
+        started = []
+        monkeypatch.setattr(daemon, "start_blocking", started.append)
+        monkeypatch.setattr(sys, "argv", argv[2:])
+        daemon.main()
+        assert started == [session]
+
+
 class TestStopWait:
     """daemon.stop_daemon/wait_stopped: wait for the endpoint *and* the process."""
 

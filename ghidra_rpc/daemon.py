@@ -74,6 +74,19 @@ def default_start_timeout(mode: str) -> float:
     return 180.0 if mode == "gui" else 60.0
 
 
+def daemon_command_args(session: Session) -> list[str]:
+    """Arguments of ``python -m ghidra_rpc.daemon`` that recreate *session*.
+
+    Everything in the session has to be passed: the new process builds its own
+    Session from these flags alone and saves it over the existing one.
+    """
+    args = ["--mode", session.mode, "--project", str(session.project_gpr)]
+    ghidra_dir = session.ghidra_install_dir or os.environ.get("GHIDRA_INSTALL_DIR")
+    if ghidra_dir:
+        args += ["--ghidra-install-dir", str(ghidra_dir)]
+    return args
+
+
 def start_background(session: Session, timeout: float | None = None) -> None:
     """Start the daemon in the background and wait for the socket to appear.
 
@@ -105,19 +118,7 @@ def start_background(session: Session, timeout: float | None = None) -> None:
         env["GHIDRA_INSTALL_DIR"] = ghidra_dir
 
     # Launch ghidra-rpcd as a subprocess
-    cmd = [
-        sys.executable, "-m", "ghidra_rpc.daemon",
-        "--mode", session.mode,
-        "--project", str(session.project_gpr),
-    ]
-    # Thread ghidra_install_dir through explicitly: the child's own main()
-    # reconstructs a Session from just these argv flags and re-saves it via
-    # start_blocking(), which otherwise clobbers the correct value we just
-    # wrote above with None a moment later — silently breaking the "restart
-    # in an environment that strips GHIDRA_INSTALL_DIR" case this field
-    # exists for, on every platform, not just Windows.
-    if ghidra_dir:
-        cmd += ["--ghidra-install-dir", ghidra_dir]
+    cmd = [sys.executable, "-m", "ghidra_rpc.daemon", *daemon_command_args(session)]
     # Detach the child so it survives the parent's exit.  start_new_session
     # (setsid) is POSIX-only — CPython silently ignores it on Windows, which
     # left the daemon sharing the launching console and dying with it.  The
