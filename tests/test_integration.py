@@ -55,6 +55,9 @@ GHIDRA_DIR = os.environ.get("GHIDRA_INSTALL_DIR")
 # The test binary lives alongside this file in tests/fixtures/
 _TEST_BINARY = Path(__file__).parent / "fixtures" / "testapp"
 
+# ARM Thumb: pointers to its functions have bit 0 set.
+_THUMB_BINARY = Path(__file__).parent / "fixtures" / "thumbapp"
+
 # A small real-world DEX (Dalvik) fixture, used to exercise DEX/Android-loader
 # specific behavior (class-hierarchy namespaces) that a native ELF can't.
 # See tests/fixtures/README.md for provenance and re-download instructions.
@@ -3604,6 +3607,44 @@ class TestNameLookup:
         assert total > 2 and not truncated
         assert find(total) == (total, False)
         assert find(total - 1) == (total - 1, True)
+
+
+# ── ARM Thumb code pointers ──────────────────────────────────────────────────
+
+class TestThumbPointers:
+    @pytest.fixture(scope="class")
+    def thumb(self, daemon):
+        return rpc(daemon["sock"], "load", {"path": str(_THUMB_BINARY)},
+                   timeout=_LOAD_TIMEOUT)["result"]["short_name"]
+
+    METHODS = [("0x00010000", "conn_open", "function"), ("0x00010004", "conn_close", "function"),
+               ("0x00010008", "conn_send", "function")]
+
+    @staticmethod
+    def _targets(entries):
+        return [(e["target_address"], e["target_name"], e["target_kind"]) for e in entries]
+
+    def test_list_vtable(self, daemon, thumb):
+        result = rpc(daemon["sock"], "list_vtable", {
+            "binary": thumb, "address": "conn_vtable"})["result"]
+        assert self._targets(result["slots"]) == self.METHODS
+        assert result["stopped_reason"] == "non_function_pointer"
+
+    def test_read_pointers(self, daemon, thumb):
+        sock = daemon["sock"]
+        table = rpc(sock, "list_vtable", {"binary": thumb, "address": "conn_vtable"})["result"]
+        result = rpc(sock, "read_pointers", {
+            "binary": thumb, "address": table["vtable_address"], "count": 3})["result"]
+        assert self._targets(result["pointers"]) == self.METHODS
+        assert [p["value"] for p in result["pointers"]] == ["0x10001", "0x10005", "0x10009"]
+
+    def test_odd_data_pointer_is_kept(self, daemon, thumb):
+        sock = daemon["sock"]
+        odd = next(s for s in rpc(sock, "symbols", {
+            "binary": thumb, "query": "odd_text"})["result"]["symbols"])
+        [pointer] = rpc(sock, "read_pointers", {
+            "binary": thumb, "address": odd["address"], "count": 1})["result"]["pointers"]
+        assert (pointer["value"], pointer["target_address"]) == ("0x1001d", "0x0001001d")
 
 
 # ── symbols and batch edits ───────────────────────────────────────────────────

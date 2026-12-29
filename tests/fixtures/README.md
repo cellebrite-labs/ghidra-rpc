@@ -15,6 +15,19 @@ used by the test-suite's string-search assertions.
 gcc -O0 -m64 -o tests/fixtures/testapp tests/fixtures/testapp.c
 ```
 
+## thumbapp — ARM Thumb code pointers
+
+`thumbapp` is a bare-metal ARM Thumb ELF compiled from `thumbapp.c`. It has a
+table of function pointers, which have bit 0 set, and an odd data pointer.
+
+**Rebuild** (requires `arm-none-eabi-gcc`):
+
+```sh
+arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb -O1 -fno-ident -nostdlib \
+  -Wl,-n,-Ttext=0x10000,--build-id=none \
+  -o tests/fixtures/thumbapp tests/fixtures/thumbapp.c
+```
+
 ## dex/ — DEX/Dalvik (Android) fixtures
 
 Raw `classes.dex` files extracted from small, real-world, CC0-1.0-licensed

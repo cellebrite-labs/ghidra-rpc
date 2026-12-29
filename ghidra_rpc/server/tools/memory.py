@@ -63,6 +63,29 @@ def _handle_read_bytes(ctx, args: dict) -> dict:
 _MAX_POINTERS = 4096  # hard cap on pointers per read-pointers request
 
 
+def pointer_target(program, value: int):
+    """The address in memory that pointer *value* leads to, or None.
+
+    Where bit 0 of a code pointer selects the instruction set (ARM Thumb,
+    MIPS16), a pointer to a function yields the function's entry point.
+    """
+    from ghidra.app.util import PseudoDisassembler
+
+    if value == 0:
+        return None
+    try:
+        addr = program.getAddressFactory().getDefaultAddressSpace().getAddress(value)
+    except Exception:
+        return None
+    if not program.getMemory().contains(addr):
+        return None
+    # An odd value can also be a plain data pointer, hence the function check.
+    code = PseudoDisassembler.getNormalizedDisassemblyAddress(program, addr)
+    if program.getFunctionManager().getFunctionAt(code) is not None:
+        return code
+    return addr
+
+
 def resolve_target_name(program, addr):
     """Best-effort symbol name for a target address.
 
@@ -145,9 +168,7 @@ def _handle_read_pointers(ctx, args: dict) -> dict:
         raise ValueError(f"Memory read failed at {_fmt_address(addr)} (len {total}): {e}")
     data = bytes(b & 0xFF for b in raw)
 
-    default_space = program.getAddressFactory().getDefaultAddressSpace()
-    memory        = program.getMemory()
-    byteorder     = "big" if big_endian else "little"
+    byteorder  = "big" if big_endian else "little"
 
     pointers = []
     for i in range(count):
@@ -155,24 +176,18 @@ def _handle_read_pointers(ctx, args: dict) -> dict:
         value = int.from_bytes(chunk, byteorder)
         slot_addr = addr.add(i * ptr_size)
 
-        target_address = None
         target_name = None
         target_kind = None
-        if value != 0:
-            try:
-                tgt = default_space.getAddress(value)
-            except Exception:
-                tgt = None
-            if tgt is not None and memory.contains(tgt):
-                target_address = _fmt_address(tgt)
-                target_name, target_kind = resolve_target_name(program, tgt)
+        tgt = pointer_target(program, value)
+        if tgt is not None:
+            target_name, target_kind = resolve_target_name(program, tgt)
 
         pointers.append({
             "index":          i,
             "offset":         i * ptr_size,
             "slot_address":   _fmt_address(slot_addr),
             "value":          f"0x{value:x}",
-            "target_address": target_address,
+            "target_address": _fmt_address(tgt),
             "target_name":    target_name,
             "target_kind":    target_kind,
         })

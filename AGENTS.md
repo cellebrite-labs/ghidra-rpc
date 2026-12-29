@@ -130,7 +130,8 @@ ghidra-rpc/
 │           ├── bookmarks.py    — set_bookmark, list_bookmarks (type/category/address
 │           │                     filters), remove_bookmark
 │           ├── memory.py       — read_bytes (raw memory inspection), read_pointers
-│           │                     (read + symbol-resolve a pointer table),
+│           │                     (read + symbol-resolve a pointer table; pointer_target
+│           │                     maps a Thumb/MIPS16 code pointer to its function),
 │           │                     write_bytes (raw memory patching),
 │           │                     memory_map (list all memory segments/sections)
 │           ├── cpp.py          — list_vtable (walk a vtable, resolve slots to
@@ -226,7 +227,8 @@ ghidra-rpc/
     │                              against throwaway copies of testapp (the `scratch` /
     │                              `diff_copy` fixtures), not the shared `testapp`.
     └── fixtures/                — testapp (x86-64 ELF) + testapp.c, the committed test
-                                    binary loaded by test_integration.py, plus
+                                    binary loaded by test_integration.py, thumbapp
+                                    (ARM Thumb code pointers) + thumbapp.c, plus
                                     dex/ (two real-world DEX fixtures for
                                     Dalvik-specific behavior; see fixtures/README.md)
 ```

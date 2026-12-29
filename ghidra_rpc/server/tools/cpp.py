@@ -10,7 +10,7 @@ from __future__ import annotations
 from ghidra_rpc.server.context import _fmt_address
 from ghidra_rpc.server.main import register_handler
 from ghidra_rpc.server.tools._common import _resolve_address
-from ghidra_rpc.server.tools.memory import resolve_target_name
+from ghidra_rpc.server.tools.memory import pointer_target, resolve_target_name
 
 # Hard cap on auto-terminated vtable walks (defensive; real vtables are small).
 _VTABLE_HARD_CAP = 4096
@@ -79,8 +79,6 @@ def _handle_list_vtable(ctx, args: dict) -> dict:
     byteorder     = "big" if big_endian else "little"
     st            = program.getSymbolTable()
     fm            = program.getFunctionManager()
-    memory        = program.getMemory()
-    default_space = program.getAddressFactory().getDefaultAddressSpace()
 
     # The symbol sitting on the vtable head (informational).
     head_sym = st.getPrimarySymbol(start_addr)
@@ -108,15 +106,7 @@ def _handle_list_vtable(ctx, args: dict) -> dict:
             break
         value = int.from_bytes(bytes(b & 0xFF for b in raw), byteorder)
 
-        tgt = None
-        if value != 0:
-            try:
-                cand = default_space.getAddress(value)
-            except Exception:
-                cand = None
-            if cand is not None and memory.contains(cand):
-                tgt = cand
-
+        tgt = pointer_target(program, value)
         func = fm.getFunctionAt(tgt) if tgt is not None else None
 
         # Auto-terminate at the first slot that isn't a function pointer.
@@ -135,7 +125,7 @@ def _handle_list_vtable(ctx, args: dict) -> dict:
             "index":          i,
             "offset":         i * ptr_size,
             "slot_address":   _fmt_address(slot_addr),
-            "target_address": _fmt_address(tgt) if tgt is not None else None,
+            "target_address": _fmt_address(tgt),
             "target_name":    name,
             "target_kind":    kind,
         })
