@@ -104,7 +104,7 @@ def _handle_find_bytes(ctx, args: dict) -> dict:
                      address     -- hex address of the match
                      context_hex -- hex string of surrounding bytes for verification
         count   -- number of matches returned
-        truncated -- true if limit was reached (there may be more matches)
+        truncated -- true if there are more matches than the limit
     """
     from ghidra_rpc.server.context import _parse_address
 
@@ -135,12 +135,14 @@ def _handle_find_bytes(ctx, args: dict) -> dict:
     # must convert our hex tokens to \xNN escapes.
     ghidra_regex = _pattern_to_ghidra_regex(normalized)
     try:
-        addrs = pi.flat_api.findBytes(start_addr, ghidra_regex, limit)
+        # One more than asked for, to tell whether the limit cut anything off.
+        addrs = pi.flat_api.findBytes(start_addr, ghidra_regex, limit + 1)
     except Exception as e:
         raise RuntimeError(f"Byte search failed: {e}") from e
 
-    if addrs is None:
-        addrs = []
+    addrs = list(addrs or [])
+    truncated = len(addrs) > limit
+    addrs = addrs[:limit]
 
     pattern_len = len(normalized.split())
     matches = []
@@ -169,7 +171,7 @@ def _handle_find_bytes(ctx, args: dict) -> dict:
         "pattern":   normalized,
         "matches":   matches,
         "count":     len(matches),
-        "truncated": len(matches) >= limit,
+        "truncated": truncated,
     }
 
 

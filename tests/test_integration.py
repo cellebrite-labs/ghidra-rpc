@@ -3587,6 +3587,17 @@ class TestNameLookup:
             "binary": named["name"], "query": "open"})["result"]["symbols"]
         assert [s["name"] for s in found] == ["Net::Conn::open", "Net::File::open", "a_open_mode"]
 
+    def test_find_bytes_with_exactly_limit_matches(self, daemon):
+        sock, binary = daemon["sock"], daemon["short_name"]
+        def find(limit):
+            result = rpc(sock, "find_bytes", {
+                "binary": binary, "pattern": "55 48 89 e5", "limit": limit})["result"]
+            return result["count"], result["truncated"]
+        total, truncated = find(1000)
+        assert total > 2 and not truncated
+        assert find(total) == (total, False)
+        assert find(total - 1) == (total - 1, True)
+
 
 # ── symbols and batch edits ───────────────────────────────────────────────────
 

@@ -30,6 +30,7 @@ from ghidra_rpc.server.tools.modifications import _sanitize_signature, _signatur
 from ghidra_rpc.server.tools.navigation import _handle_goto
 from ghidra_rpc.server.tools._common import _c_integer_type, _strip_c_qualifiers
 from ghidra_rpc.server.tools.search import (
+    _handle_find_bytes,
     _handle_search_symbols,
     _normalize_byte_pattern,
 )
@@ -374,7 +375,7 @@ class TestCTypeSpellings:
         assert _strip_c_qualifiers(spelling) == expected
 
 
-# ── symbols ranking ───────────────────────────────────────────────────────────
+# ── symbols ranking / find_bytes limit ────────────────────────────────────────
 
 class TestSearchHandlers:
     def _symbols(self, *full_names):
@@ -403,6 +404,14 @@ class TestSearchHandlers:
         pages = [_handle_search_symbols(ctx, {"query": "dup", "limit": 2, "offset": o})["symbols"]
                  for o in (0, 2, 4)]
         assert [s["address"] for page in pages for s in page] == [f"addr{i}" for i in range(5)]
+
+    @pytest.mark.parametrize("matches, truncated", [(2, False), (3, False), (4, True)])
+    def test_find_bytes_is_truncated_only_past_the_limit(self, matches, truncated):
+        ctx = MagicMock()
+        ctx.get_program.return_value.flat_api.findBytes.side_effect = \
+            lambda start, regex, limit: [MagicMock() for _ in range(min(matches, limit))]
+        result = _handle_find_bytes(ctx, {"pattern": "90", "limit": 3})
+        assert (result["count"], result["truncated"]) == (min(matches, 3), truncated)
 
 
 # ── set_function_signature read-back ──────────────────────────────────────────

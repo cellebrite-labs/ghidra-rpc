@@ -79,6 +79,7 @@
 - `batch-rename` no longer renames a function whose namespace is rejected.
 - `set-equate` accepts the unsigned form of a negative operand, and reads back
   `verified`.
+- `find-bytes` reported `truncated: true` when the matches exactly filled the limit.
 - `modify-struct --field-offset` and the `set-processor-context` value accept hex.
 - SKILL.md's ARM Thumb recovery workflow now includes the re-disassembly step.
 - Docs and `--help`: corrected the Ghidra and Java minimums, output shapes, default
