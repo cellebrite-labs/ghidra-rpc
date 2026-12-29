@@ -168,8 +168,9 @@ Commands sent meanwhile wait for the load to finish; if one gives up first, its
 
 `<func>` can be a function name or hex address (e.g., `main` or `0x401000`). Names may be
 namespace-qualified, as `symbols` prints them (`Net::Conn::open`); leading namespaces can be
-left out (`Conn::open`). If the name is ambiguous, the error lists the matches with
-their qualified names and addresses; pass one of those instead.
+left out (`Conn::open`). If a name fits several functions, or several labels where a label is
+accepted (`set-comment`, `batch-set-comment`, `xrefs-to`, `xrefs-from`, `list-vtable`), the
+error lists them with their qualified names and addresses; pass one of those instead.
 
 **Addresses.** Every address in command output is `0x`-prefixed (`0x00101139`;
 non-default spaces keep their qualifier: `EXTERNAL:0x00000001`, overlays `ov1::0x00001000`;

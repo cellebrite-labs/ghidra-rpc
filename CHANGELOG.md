@@ -37,6 +37,9 @@
 - **Breaking:** these are now errors: `assemble` starting inside an instruction,
   `set-equate` with a value the operand doesn't contain, `modify-enum --remove`
   of a missing entry, `find-bytes` with an odd number of digits.
+- **Breaking:** a label name found at several addresses is an error listing them;
+  `set-comment`, `batch-set-comment`, `xrefs-to`, `xrefs-from` and `list-vtable`
+  used the first one.
 - Functions and labels can be given by qualified name, as `symbols` prints them
   (`Net::Conn::open`, or just `Conn::open`). Ambiguity errors list qualified names.
 - Type names accept C spellings: `unsigned int`, `long long`, `uint8_t`, `size_t`,

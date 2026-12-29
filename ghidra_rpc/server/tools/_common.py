@@ -310,8 +310,9 @@ def _resolve_address(pi, target: str):
     namespace-qualified (see ``_function_candidates``).
 
     An address is used exactly (not snapped to its containing function).
-    If nothing matches, the function lookup's error is raised, so an
-    ambiguous name still lists its candidates.
+    A name that labels several addresses is an error listing them.  If nothing
+    matches, the function lookup's error is raised, so an ambiguous name still
+    lists its candidates.
     """
     prog = pi.program
 
@@ -334,12 +335,25 @@ def _resolve_address(pi, target: str):
     # code address AND an entry in the EXTERNAL address space.  Callers reference the PLT
     # thunk, so we must prefer that address for xref lookups.
     external_fallback = None
+    labels = {}   # address -> symbol, in lookup order
     for sym in _symbols_named(prog.getSymbolTable(), target):
         addr = sym.getAddress()
-        if not addr.getAddressSpace().isExternalSpace():
-            return addr  # non-external (PLT thunk / IAT entry) — use immediately
-        if external_fallback is None:
-            external_fallback = addr
+        if addr.getAddressSpace().isExternalSpace():
+            if external_fallback is None:
+                external_fallback = addr
+        elif addr.isMemoryAddress():   # not a parameter, variable or namespace
+            labels.setdefault(str(addr), sym)
+
+    if labels:
+        # With exact functions left, the labels are that thunk chain's.
+        if len(labels) > 1 and not exact:
+            shown = [_name_at(sym, sym.getAddress()) for sym in list(labels.values())[:10]]
+            more = f" and {len(labels) - 10} more" if len(labels) > 10 else ""
+            raise ValueError(
+                f"Ambiguous label '{target}'. Matches: {shown}{more}. "
+                f"Use the address, or the qualified name if it is unique."
+            )
+        return next(iter(labels.values())).getAddress()
 
     if external_fallback is not None:
         return external_fallback

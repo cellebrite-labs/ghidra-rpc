@@ -2711,6 +2711,25 @@ class TestDexNamespaces:
             for p in paths
         ), "Expected a com::...::MainActivity Class namespace in the results"
 
+    def test_symbols_output_can_be_passed_back(self, daemon, dex_binary):
+        """Any name `symbols` prints resolves, or is reported as ambiguous
+        together with the address it was printed with."""
+        from ghidra_rpc.client import DaemonError, send_request
+
+        sock = daemon["sock"]
+        found = rpc(sock, "symbols", {"binary": dex_binary, "query": "MainActivity::",
+                                      "limit": 40})["result"]["symbols"]
+        assert found and all("::" in s["name"] for s in found)
+        resolved = 0
+        for sym in found:
+            try:
+                rpc_ok = send_request(sock, "xrefs_to", {"binary": dex_binary, "target": sym["name"]})
+            except DaemonError as exc:
+                assert "Ambiguous" in str(exc) and sym["address"] in str(exc), (sym, exc)
+            else:
+                resolved += rpc_ok["ok"]
+        assert resolved
+
     def test_list_namespaces_entries_well_formed(self, daemon, dex_binary):
         result = rpc(
             daemon["sock"], "list_namespaces",
@@ -3517,7 +3536,7 @@ class TestOrReplaceKeepsUses:
 
 @pytest.fixture(scope="module")
 def named(daemon, tmp_path_factory):
-    """A copy of testapp with namespaces."""
+    """A copy of testapp with namespaces and duplicate labels."""
     copy = _load_copy(daemon, tmp_path_factory, "gapnames_bin")
     sock, binary = daemon["sock"], copy["name"]
     for ns, parent in (("Net", ""), ("Conn", "Net"), ("File", "Net")):
@@ -3525,6 +3544,9 @@ def named(daemon, tmp_path_factory):
     for func, ns in (("stack_push", "Net::Conn"), ("stack_pop", "Net::File")):
         rpc(sock, "rename_function", {
             "binary": binary, "target": func, "new_name": "open", "namespace": ns})
+    copy["dup"] = _unlabelled_addresses(daemon, binary, 2)
+    for addr in copy["dup"]:
+        rpc(sock, "create_label", {"binary": binary, "address": addr, "name": "dup_label"})
     return copy
 
 
@@ -3543,6 +3565,21 @@ class TestNameLookup:
         exc = rpc_error(daemon["sock"], "decompile", {"binary": named["name"], "func": "open"})
         assert f"Net::Conn::open @ {named['funcs']['stack_push']}" in str(exc)
         assert f"Net::File::open @ {named['funcs']['stack_pop']}" in str(exc)
+
+    def test_duplicate_label_is_an_error(self, daemon, named):
+        sock, binary = daemon["sock"], named["name"]
+        exc = rpc_error(sock, "set_comment", {
+            "binary": binary, "address": "dup_label", "comment": "x"})
+        assert "Ambiguous label" in str(exc) and all(a in str(exc) for a in named["dup"])
+
+    def test_no_import_is_ambiguous(self, daemon):
+        """An import has several symbols of one name: its stub, an
+        intermediate thunk and the external itself."""
+        sock, binary = daemon["sock"], daemon["short_name"]
+        imports = rpc(sock, "imports", {"binary": binary})["result"]["imports"]
+        assert len(imports) > 3
+        for imported in imports:
+            rpc(sock, "xrefs_to", {"binary": binary, "target": imported["name"]})
 
 
 # ── symbols and batch edits ───────────────────────────────────────────────────

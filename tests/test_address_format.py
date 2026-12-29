@@ -331,3 +331,43 @@ class TestQualifiedNames:
         sym.getName.side_effect = lambda q=False: "ns::get<a::b>" if q else "get<a::b>"
         pi = self._with_labels(_pi([]), sym)
         assert _resolve(pi, "ns::get<a::b>") is addr
+
+
+class TestDuplicateLabels:
+    def _pi(self, *symbols):
+        pi = _pi([])
+        pi.program.getSymbolTable.return_value.getSymbols.return_value = list(symbols)
+        return pi
+
+    def _label(self, full, offset, *, memory=True, external=False):
+        addr = MagicMock()
+        addr.__str__ = lambda _self: offset
+        addr.toString.return_value = offset
+        addr.isMemoryAddress.return_value = memory
+        sym = _qualified(_symbol, full, addr)
+        space = addr.getAddressSpace.return_value
+        space.isExternalSpace.return_value = external
+        space.isStackSpace.return_value = False
+        return sym
+
+    def test_two_addresses_are_an_error_naming_both(self):
+        pi = self._pi(self._label("Foo::vftable", "00001000"), self._label("Bar::vftable", "00002000"))
+        with pytest.raises(ValueError, match=(
+                r"Ambiguous label 'vftable'.*Foo::vftable @ 0x00001000.*Bar::vftable @ 0x00002000")):
+            _resolve(pi, "vftable")
+
+    def test_two_labels_at_one_address_are_not_ambiguous(self):
+        first = self._label("Foo::x", "00001000")
+        pi = self._pi(first, self._label("Bar::x", "00001000"))
+        assert _resolve(pi, "x") is first.getAddress()
+
+    def test_variables_and_externals_do_not_count(self):
+        label = self._label("buf", "00001000")
+        pi = self._pi(self._label("main::buf", "Stack[-0x10]", memory=False),
+                      self._label("libc::buf", "00000001", external=True), label)
+        assert _resolve(pi, "buf") is label.getAddress()
+
+    def test_long_lists_are_cut(self):
+        pi = self._pi(*[self._label("caseD_0", f"{i:08x}") for i in range(12)])
+        with pytest.raises(ValueError, match="and 2 more"):
+            _resolve(pi, "caseD_0")

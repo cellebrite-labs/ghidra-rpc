@@ -203,8 +203,8 @@ ghidra-rpc/
     │                              refresh_programs replacing closed program handles and not
     │                              stacking consumers (gotcha 15), against fake tools/files
     ├── test_address_format.py   — _fmt_address / _looks_like_address and _find_function's
-    │                              address vs. bare-hex handling and qualified names,
-    │                              with fakes (no Ghidra needed)
+    │                              address vs. bare-hex handling, qualified names and
+    │                              duplicate labels, with fakes (no Ghidra needed)
     ├── test_gui_modal_dialogs.py — GUI mode never blocks on a Ghidra modal: load_binary flags
     │                              the program not to ask "Analyze now?", close() clears the
     │                              duplicate-CodeBrowser "Save Tool Changes?" (fakes; gotcha 14)

@@ -115,7 +115,10 @@ partial-matches `SourceType.DEFAULT` names (`FUN_...`): otherwise `1139` would
 silently resolve to whichever auto-named function contains those digits.
 
 A name with `::` is compared with `getName(True)`; the symbol index only holds the part
-after the namespace, so `_symbols_named()` looks that part up and filters.
+after the namespace, so `_symbols_named()` looks that part up and filters. A label name
+at several addresses is an error, except for an import: its PLT thunk, the intermediate
+thunk and the external symbol all share one name (`_one_function_family()`). Parameters
+and local variables are symbols too, and are skipped (`isMemoryAddress()`).
 
 New handlers must emit addresses with `_fmt_address()`, never `str(addr)`.
 
