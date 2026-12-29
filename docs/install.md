@@ -90,7 +90,7 @@ terminal. Without this step, run the same commands from the checkout as
 ```bash
 ghidra-rpc --version          # CLI on PATH
 uv run ghidra-rpc --version   # from the checkout
-# Should print: ghidra-rpc, version 0.3.0
+# Should print: ghidra-rpc, version 0.4.0
 ```
 
 This doesn't touch Ghidra. To check the whole setup, start a daemon as shown in

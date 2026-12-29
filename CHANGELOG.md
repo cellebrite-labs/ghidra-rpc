@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
 ### Added
 
 - `analyze <binary> [--analysis-timeout SECS] [--address-min/--address-max ADDR]`:
