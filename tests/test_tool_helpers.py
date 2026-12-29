@@ -16,7 +16,6 @@ Behavior against a real program is covered by tests/test_integration.py.
 from __future__ import annotations
 
 import sys
-import threading
 import types
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -25,7 +24,6 @@ import pytest
 
 from ghidra_rpc.server.tools.disassembly import _handle_assemble
 from ghidra_rpc.server.tools.memory import _format_hexdump, _handle_write_bytes
-from ghidra_rpc.server.context import ProgramInfo
 from ghidra_rpc.server.tools.modifications import _sanitize_signature, _signature_matches
 from ghidra_rpc.server.tools.navigation import _handle_goto
 from ghidra_rpc.server.tools._common import _c_integer_type, _strip_c_qualifiers
@@ -37,9 +35,7 @@ from ghidra_rpc.server.tools.search import (
 from ghidra_rpc.server.tools.version_tracking import (
     _handle_decompile_all,
     _handle_function_diff,
-    _create_vt_session,
-    _open_vt_programs,
-    _restore_daemon_programs,
+    _vt_session,
 )
 
 
@@ -222,124 +218,69 @@ class TestDecompileAllValidation:
         ctx.get_program.assert_not_called()
 
 
-# ── version_track / match_function program swap ───────────────────────────────
+# ── version_track / match_function session ────────────────────────────────────
 
-class TestOpenVtProgramsGuards:
-    """_open_vt_programs closes and drops the daemon's program handles, so any
-    request it can't serve must be rejected before that, or the binaries
-    vanish from the daemon until re-loaded."""
-
-    def test_gui_mode_is_rejected_before_touching_programs(self, fake_ghidra_util_task):
-        gui = MagicMock()   # GuiContext has run_on_swing
-        with pytest.raises(RuntimeError, match="headless"):
-            _open_vt_programs(gui, "a", "b", "consumer")
-        gui.get_program.assert_not_called()
-
-    def test_same_binary_twice_is_rejected_before_closing_it(self, fake_ghidra_util_task):
-        pi = MagicMock()
-        ctx = types.SimpleNamespace(
-            get_program=lambda _name: pi,
-            save_program=MagicMock(),
-            project=MagicMock(),
-            programs={"/a": pi},
-        )
-        with pytest.raises(ValueError, match="same binary"):
-            _open_vt_programs(ctx, "a", "/a", "consumer")
-        ctx.save_program.assert_not_called()
-        pi.decompiler_pool.dispose.assert_not_called()
-        assert ctx.programs == {"/a": pi}
-
-
-class _VtProgram:
-    def __init__(self):
-        self.releases = []
-
-    def release(self, consumer):
-        self.releases.append(consumer)
-
-
-class TestVtFailureRestoresPrograms:
-    """When version tracking fails after the daemon's handles were closed, the
-    programs must be released and reopened, not left missing from the daemon."""
+class TestVtSession:
+    """_vt_session works on the programs the daemon has open: it must leave
+    them, and the daemon's table of them, exactly as they were."""
 
     @pytest.fixture
-    def restored(self, monkeypatch):
-        import ghidra_rpc.server.tools.version_tracking as vt
-        calls = []
-        monkeypatch.setattr(vt, "_restore_daemon_programs",
-                            lambda ctx, released: calls.append(released))
-        return calls
-
-    def _headless_ctx(self, src_df, dst_df):
-        pi_src, pi_dst = MagicMock(name="pi_src"), MagicMock(name="pi_dst")
-        pi_src.name, pi_dst.name = "a", "b"
-        files = {"a": src_df, "b": dst_df}
-        project = MagicMock()
-        project.getProjectData.return_value.getRootFolder.return_value.getFile = files.get
-        return types.SimpleNamespace(
-            get_program={"a": pi_src, "b": pi_dst}.get,
-            save_program=lambda pi: None,
-            _programs_lock=threading.RLock(),
-            programs={"/a": pi_src, "/b": pi_dst},
-            project=project,
-        )
-
-    def test_second_open_failing_releases_the_first_and_restores(
-            self, fake_ghidra_util_task, restored):
-        src_prog = _VtProgram()
-        src_df, dst_df = MagicMock(), MagicMock()
-        src_df.getDomainObject.return_value = src_prog
-        dst_df.getDomainObject.side_effect = RuntimeError("locked")
-        ctx = self._headless_ctx(src_df, dst_df)
-
-        with pytest.raises(RuntimeError, match="locked"):
-            _open_vt_programs(ctx, "a", "b", "vt")
-
-        assert src_prog.releases == ["vt"]
-        assert restored == [[("/a", ctx.get_program("a")), ("/b", ctx.get_program("b"))]]
-
-    def test_session_creation_failing_releases_both_and_restores(
-            self, monkeypatch, restored):
-        db = types.ModuleType("ghidra.feature.vt.api.db")
-        db.VTSessionDB = types.SimpleNamespace(
-            createVTSession=MagicMock(side_effect=RuntimeError("vt failed")))
+    def create(self, monkeypatch):
+        create = MagicMock(name="createVTSession")
         for name in ("ghidra", "ghidra.feature", "ghidra.feature.vt", "ghidra.feature.vt.api"):
             monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+        db = types.ModuleType("ghidra.feature.vt.api.db")
+        db.VTSessionDB = types.SimpleNamespace(createVTSession=create)
         monkeypatch.setitem(sys.modules, "ghidra.feature.vt.api.db", db)
-        src, dst = _VtProgram(), _VtProgram()
-        released = [("/a", object()), ("/b", object())]
+        return create
 
+    @pytest.fixture
+    def ctx(self):
+        a, b = MagicMock(name="a"), MagicMock(name="b")
+        return types.SimpleNamespace(
+            get_program={"a": a, "/a": a, "b": b}.__getitem__, programs={"/a": a, "/b": b})
+
+    def _assert_untouched(self, ctx):
+        assert ctx.programs == {"/a": ctx.get_program("a"), "/b": ctx.get_program("b")}
+        for pi in ctx.programs.values():
+            pi.program.release.assert_not_called()
+            pi.program.addConsumer.assert_not_called()
+            pi.decompiler_pool.dispose.assert_not_called()
+
+    def test_gui_mode_is_rejected(self, create):
+        gui = MagicMock()   # GuiContext has run_on_swing
+        with pytest.raises(RuntimeError, match="headless"):
+            with _vt_session(gui, "a", "b", "vt"):
+                pass
+        gui.get_program.assert_not_called()
+
+    def test_same_binary_twice_is_rejected(self, create, ctx):
+        with pytest.raises(ValueError, match="same binary"):
+            with _vt_session(ctx, "a", "/a", "vt"):
+                pass
+        create.assert_not_called()
+
+    def test_session_is_released_and_programs_stay_open(self, create, ctx):
+        a, b = ctx.get_program("a").program, ctx.get_program("b").program
+        with _vt_session(ctx, "a", "b", "vt") as yielded:
+            assert yielded == (create.return_value, a, b)
+            create.return_value.release.assert_not_called()
+        create.return_value.release.assert_called_once_with("vt")
+        self._assert_untouched(ctx)
+
+    def test_session_is_released_when_the_work_fails(self, create, ctx):
+        with pytest.raises(KeyError):
+            with _vt_session(ctx, "a", "b", "vt"):
+                raise KeyError("correlator")
+        create.return_value.release.assert_called_once_with("vt")
+        self._assert_untouched(ctx)
+
+    def test_failing_to_create_the_session_leaves_the_programs(self, create, ctx):
+        create.side_effect = RuntimeError("vt failed")
         with pytest.raises(RuntimeError, match="vt failed"):
-            _create_vt_session(object(), "s", src, dst, "vt", released)
-
-        assert src.releases == ["vt"] and dst.releases == ["vt"]
-        assert restored == [released]
-
-
-def test_vt_restore_keeps_analysis_state_and_path(monkeypatch):
-    """Only the program handles are new after version tracking: an unanalyzed
-    binary must not come back marked analyzed."""
-    flatapi = types.ModuleType("ghidra.program.flatapi")
-    flatapi.FlatProgramAPI = lambda program: ("flat", program)
-    for name in ("ghidra", "ghidra.program"):
-        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    monkeypatch.setitem(sys.modules, "ghidra.program.flatapi", flatapi)
-
-    def info(name, analyzed):
-        return ProgramInfo(name=name, program="old", flat_api=None, decompiler_pool=None,
-                           metadata={}, analysis_complete=analyzed, file_path=Path("/bin") / name)
-
-    ctx = types.SimpleNamespace(
-        project=MagicMock(), _take_ownership=MagicMock(),
-        _programs_lock=threading.RLock(), programs={})
-    ctx.project.openProgram.return_value.getMetadata.return_value = {"k": "v"}
-
-    _restore_daemon_programs(ctx, [("/a", info("a", False)), ("/b", info("b", True))])
-
-    assert {k: (p.name, p.analysis_complete, p.file_path) for k, p in ctx.programs.items()} == {
-        "/a": ("a", False, Path("/bin/a")), "/b": ("b", True, Path("/bin/b"))}
-    assert ctx.programs["/a"].program is ctx.project.openProgram.return_value
-    assert ctx._take_ownership.call_count == 2
+            with _vt_session(ctx, "a", "b", "vt"):
+                pass
+        self._assert_untouched(ctx)
 
 
 # ── C type spellings ──────────────────────────────────────────────────────────

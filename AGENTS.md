@@ -153,7 +153,8 @@ ghidra-rpc/
 │           │                     list_labels, list_data_types,
 │           │                     set_equate (with enum-linking), list_equates
 │           ├── version_tracking.py — version_track (Auto VT + BSim between
-│           │                     two loaded binaries), match_function (find
+│           │                     two loaded binaries, in a temporary _vt_session on
+│           │                     the programs the daemon has open), match_function (find
 │           │                     corresponding function via correlators),
 │           │                     decompile_all (bulk decompile all functions),
 │           │                     function_diff (unified diff; see _diff.py)
@@ -215,7 +216,7 @@ ghidra-rpc/
     ├── test_tool_helpers.py     — Pure helpers (_normalize_byte_pattern,
     │                              _sanitize_signature, _signature_matches,
     │                              _format_hexdump, C type spellings), symbols ranking,
-    │                              version tracking's program release/restore, and the argument
+    │                              version tracking's session, and the argument
     │                              validation write_bytes/assemble/function_diff/decompile_all/
     │                              goto do before resolving a program (no Ghidra needed)
     ├── test_integration.py      — End-to-end integration tests against a real headless

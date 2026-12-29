@@ -82,6 +82,8 @@
 - `list-vtable` and `read-pointers` resolve ARM Thumb function pointers (bit 0 set).
 - `xrefs-to` returned `0xEntry Point` as an address; it is now `Entry Point`.
 - `find-bytes` reported `truncated: true` when the matches exactly filled the limit.
+- `version-track` and `match-function` leaked a reference to both programs on every
+  run, so they were never closed.
 - `modify-struct --field-offset` and the `set-processor-context` value accept hex.
 - SKILL.md's ARM Thumb recovery workflow now includes the re-disassembly step.
 - Docs and `--help`: corrected the Ghidra and Java minimums, output shapes, default

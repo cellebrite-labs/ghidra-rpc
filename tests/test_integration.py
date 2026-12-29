@@ -2562,15 +2562,10 @@ class TestListVtable:
 # ── Version Tracking ───────────────────────────────────────────────────────────
 
 class TestVersionTracking:
-    """version_track, and that _restore_daemon_programs re-applies
-    HeadlessContext._take_ownership after handing the program back."""
+    """version_track, and that both programs stay usable after it."""
 
-    def test_version_track_and_restore(self, daemon, tmp_path):
-        """version_track succeeds and the source binary's handle stays usable
-        afterward, including surviving an abort immediately followed by a
-        real write."""
+    def test_version_track_leaves_both_binaries_writable(self, daemon, tmp_path):
         import shutil
-        from ghidra_rpc.client import DaemonError, send_request
 
         copy_path = tmp_path / "vt_probe_binary"
         shutil.copy(_TEST_BINARY, copy_path)
@@ -2584,52 +2579,34 @@ class TestVersionTracking:
         }, timeout=_LOAD_TIMEOUT)
         assert vt_result["ok"] is True, vt_result
         # The two binaries are byte-identical copies of testapp -- nearly every
-        # function should match. A non-zero match count (not just ok=True)
-        # proves VT actually got writable access to real program data, not a
-        # degraded/no-op correlator run against a handle it couldn't use.
+        # function should match.
         matched = vt_result["result"]["summary"]["source_functions_matched"]
         assert matched > 0, (
             f"expected matches between identical binaries, got 0: {vt_result['result']}"
         )
 
-        # The daemon's handle to the source binary must still work post-restore.
-        fns = rpc(daemon["sock"], "functions", {"binary": daemon["short_name"]})["result"]
-        assert fns["functions"], "source binary unusable after version_track restore"
-
-        # And its ownership must have been correctly re-taken: an abort
-        # immediately followed by a real write must not wedge the latter.
-        uid = uuid.uuid4().hex[:8]
-        try:
-            send_request(daemon["sock"], "create_struct", {
-                "binary": daemon["short_name"],
-                "name": f"VTPostAbortStruct_{uid}",
-                "fields": [
+        # Both programs must still take writes.  Ghidra ties the destination's
+        # transactions to the session's while it exists, so that one is the
+        # more likely to break.  An aborted write followed by a real one also
+        # shows that no outer transaction was left open.
+        for binary in (daemon["short_name"], other_short_name):
+            uid = uuid.uuid4().hex[:8]
+            fns = rpc(daemon["sock"], "functions", {"binary": binary})["result"]
+            assert fns["functions"], binary
+            rpc_error(daemon["sock"], "create_struct", {
+                "binary": binary, "name": f"VTPostAbortStruct_{uid}", "fields": [
                     {"type": "int", "name": "ok_field"},
-                    {"type": "string", "name": "bad_dynamic_field"},
-                ],
-            }, socket_timeout=_RPC_TIMEOUT)
-            pytest.fail("Expected create_struct to fail on a dynamic-length field")
-        except DaemonError:
-            pass
-
-        enum_name = f"VTPostAbortEnum_{uid}"
-        good = rpc(daemon["sock"], "create_enum", {
-            "binary": daemon["short_name"], "name": enum_name,
-            "values": [{"name": "X", "value": 1}],
-        })
-        assert good["ok"] is True
-
-        check = rpc(daemon["sock"], "list_data_types", {
-            "binary": daemon["short_name"], "query": enum_name,
-        })["result"]
-        assert check["count"] == 1, (
-            f"write after version_track restore was silently lost: {check}"
-        )
-
+                    {"type": "string", "name": "bad_dynamic_field"}]})
+            enum_name = f"VTPostAbortEnum_{uid}"
+            rpc(daemon["sock"], "create_enum", {
+                "binary": binary, "name": enum_name, "values": [{"name": "X", "value": 1}]})
+            check = rpc(daemon["sock"], "list_data_types", {
+                "binary": binary, "query": enum_name})["result"]
+            assert check["count"] == 1, f"write to {binary} was silently lost: {check}"
 
     def test_unanalyzed_binary_stays_unanalyzed(self, daemon, tmp_path):
-        """Version tracking reopens both programs; that must not mark one
-        loaded with --no-analyze as analyzed."""
+        """Version tracking must not mark a binary loaded with --no-analyze
+        as analyzed."""
         import shutil
 
         copy_path = tmp_path / "vt_unanalyzed"
