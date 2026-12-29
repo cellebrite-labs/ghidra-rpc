@@ -2,8 +2,9 @@
 
 Two kinds of logic live here, both reachable without a JVM:
 
-* Pure helpers (``_normalize_byte_pattern``, ``_sanitize_signature``,
-  ``_signature_matches``, ``_format_hexdump``).
+* Pure helpers (``_normalize_byte_pattern``, ``_c_integer_type``,
+  ``_strip_c_qualifiers``, ``_sanitize_signature``, ``_signature_matches``,
+  ``_format_hexdump``).
 * Argument validation that handlers perform *before* they resolve a program
   (``write_bytes``, ``assemble``, ``function_diff``, ``decompile_all``,
   ``goto``) -- each test also asserts the program was never looked up, so a
@@ -27,6 +28,7 @@ from ghidra_rpc.server.tools.memory import _format_hexdump, _handle_write_bytes
 from ghidra_rpc.server.context import ProgramInfo
 from ghidra_rpc.server.tools.modifications import _sanitize_signature, _signature_matches
 from ghidra_rpc.server.tools.navigation import _handle_goto
+from ghidra_rpc.server.tools._common import _c_integer_type, _strip_c_qualifiers
 from ghidra_rpc.server.tools.search import _normalize_byte_pattern
 from ghidra_rpc.server.tools.version_tracking import (
     _handle_decompile_all,
@@ -334,6 +336,39 @@ def test_vt_restore_keeps_analysis_state_and_path(monkeypatch):
         "/a": ("a", False, Path("/bin/a")), "/b": ("b", True, Path("/bin/b"))}
     assert ctx.programs["/a"].program is ctx.project.openProgram.return_value
     assert ctx._take_ownership.call_count == 2
+
+
+# ── C type spellings ──────────────────────────────────────────────────────────
+
+class TestCTypeSpellings:
+    @pytest.mark.parametrize("spelling, expected", [
+        ("unsigned", "UnsignedInteger"), ("unsigned int", "UnsignedInteger"),
+        ("int unsigned", "UnsignedInteger"), ("signed", "Integer"),
+        ("short int", "Short"), ("unsigned short", "UnsignedShort"),
+        ("long int", "Long"), ("long unsigned int", "UnsignedLong"),
+        ("long long", "LongLong"), ("unsigned long long int", "UnsignedLongLong"),
+        ("Signed Char", "SignedChar"), ("unsigned char", "UnsignedChar"),
+    ])
+    def test_integers(self, spelling, expected):
+        assert _c_integer_type(spelling) == f"{expected}DataType"
+
+    @pytest.mark.parametrize("spelling", [
+        "", "MyStruct", "unsigned MyStruct", "signed unsigned", "long long long", "int int",
+        "short long", "char int", "long char", "long double"])
+    def test_not_an_integer_type(self, spelling):
+        assert _c_integer_type(spelling) is None
+
+    @pytest.mark.parametrize("spelling, expected", [
+        ("const char *", "char *"), ("char const *", "char const *"),
+        ("char * const", "char *"), ("char *const", "char *"), ("char const", "char"),
+        ("const volatile  int", "int"), ("struct Foo *", "Foo *"), ("enum Color", "Color"),
+        ("const_iterator", "const_iterator"), ("structure", "structure"), ("const", "const"),
+        ("/lib/struct x", "/lib/struct x"),
+    ])
+    def test_qualifiers(self, spelling, expected):
+        """Only the outermost ones: resolving "char const *" strips the "*",
+        then resolves "char const"."""
+        assert _strip_c_qualifiers(spelling) == expected
 
 
 # ── set_function_signature read-back ──────────────────────────────────────────

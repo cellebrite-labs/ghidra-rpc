@@ -1096,7 +1096,8 @@ def create_struct(
 
     Once created, the struct is available by name for set-data-type and
     apply-data-type-range (e.g. ErrorEntry, ErrorEntry[4], ErrorEntry *).
-    Quote types with spaces, like "char *", to prevent shell word-splitting.
+    Quote types with spaces, like "char *" or "unsigned int", to prevent
+    shell word-splitting.
 
     Use --if-not-exists to make the call idempotent (return the existing struct
     if the name is already taken).  Use --or-replace to redefine the existing

@@ -359,6 +359,8 @@ def _resolve_data_type(program, type_str: str):
 
     Supports (all work in headless and GUI mode):
     - Built-in aliases: ``byte``, ``char``, ``int``, ``uint``, ``string``, …
+    - C spellings: ``unsigned int``, ``long long``, ``uint8_t``, ``size_t``, …;
+      ``const``/``volatile`` and a ``struct``/``union``/``enum`` tag are ignored
     - Pointer decoration: ``char *``, ``void *``, ``int **``, …
     - Array decoration:  ``char[11]``, ``int[4]``, ``int[2][3]`` (C order), …
     - DTM lookup by name or full path: any type already in the program's
@@ -369,7 +371,7 @@ def _resolve_data_type(program, type_str: str):
     directly via the Ghidra data-model API.
     """
     import re as _re
-    t = type_str.strip()
+    t = _strip_c_qualifiers(type_str)
     dtm = program.getDataTypeManager()
 
     def _built_in(cls_name):
@@ -422,7 +424,7 @@ def _resolve_data_type(program, type_str: str):
         "boolean": "BooleanDataType",
         "pointer": "PointerDataType",
     }
-    cls_name = _BUILTINS.get(t.lower())
+    cls_name = _BUILTINS.get(t.lower()) or _c_integer_type(t)
     if cls_name:
         return _built_in(cls_name)
 
@@ -444,10 +446,85 @@ def _resolve_data_type(program, type_str: str):
             f"Use the full path (e.g. '/SomeDir/{t}') to disambiguate."
         )
 
+    # ---- standard names the program doesn't define itself --------------------
+    _FALLBACKS = {
+        "wchar_t":     "WideCharDataType",
+        "_bool":       "BooleanDataType",
+        "long double": "LongDoubleDataType",
+        # Ghidra's own names, as it prints them
+        "uchar":       "UnsignedCharDataType",
+        "schar":       "SignedCharDataType",
+        "longlong":    "LongLongDataType",
+        "ulonglong":   "UnsignedLongLongDataType",
+        "longdouble":  "LongDoubleDataType",
+    }
+    cls_name = _FALLBACKS.get(t.lower())
+    if cls_name:
+        return _built_in(cls_name)
+    typedef = _standard_typedef(dtm, t)
+    if typedef is not None:
+        return typedef
+
     raise ValueError(
         f"Unknown data type '{type_str}'. Use a built-in name (byte, char, int, string, "
         f"char *, char[11], …) or a type defined in the program's data type manager."
     )
+
+
+def _strip_c_qualifiers(type_str: str) -> str:
+    """*type_str* with single spaces and without the outermost ``const``,
+    ``volatile``, ``restrict`` and ``struct``/``union``/``enum`` words, which
+    Ghidra types don't have.  A ``/path`` is left alone."""
+    t = type_str.strip()
+    if t.startswith("/"):
+        return t
+    t = " ".join(t.split())
+    while True:
+        stripped = re.sub(r"^(?:const|volatile|struct|union|enum) (?=.)", "", t)
+        stripped = re.sub(r"(?: |(?<=\*))(?:const|volatile|restrict)$", "", stripped).rstrip()
+        if stripped == t:
+            return t
+        t = stripped
+
+
+def _c_integer_type(t: str) -> str | None:
+    """The Ghidra class for a C integer type spelled with keywords, in any order
+    (``unsigned``, ``long unsigned int``, ``signed char``), else None."""
+    words = t.lower().split()
+    count = {w: words.count(w) for w in ("signed", "unsigned", "char", "short", "int", "long")}
+    if not words or sum(count.values()) != len(words):
+        return None
+    if count["signed"] + count["unsigned"] > 1 or count["int"] > 1 or count["long"] > 2:
+        return None
+    if count["char"] + count["short"] + bool(count["long"]) > 1 or count["char"] and count["int"]:
+        return None
+    if count["char"]:
+        return ("UnsignedCharDataType" if count["unsigned"]
+                else "SignedCharDataType" if count["signed"] else "CharDataType")
+    size = "Short" if count["short"] else ("Integer", "Long", "LongLong")[count["long"]]
+    return f"{'Unsigned' if count['unsigned'] else ''}{size}DataType"
+
+
+def _standard_typedef(dtm, name: str):
+    """A typedef for a standard C integer name (``uint8_t``, ``size_t``, ...)
+    sized for the program, or None if *name* isn't one."""
+    m = re.fullmatch(r"(u?)int(8|16|32|64)_t", name)
+    if m:
+        unsigned, size = bool(m.group(1)), int(m.group(2)) // 8
+    elif name in ("size_t", "uintptr_t", "ssize_t", "ptrdiff_t", "intptr_t"):
+        unsigned = name in ("size_t", "uintptr_t")
+        size = dtm.getDataOrganization().getPointerSize()
+    else:
+        return None
+    from ghidra.program.model.data import (
+        AbstractIntegerDataType,
+        CategoryPath,
+        TypedefDataType,
+    )
+
+    base = (AbstractIntegerDataType.getUnsignedDataType(size, dtm) if unsigned
+            else AbstractIntegerDataType.getSignedDataType(size, dtm))
+    return TypedefDataType(CategoryPath.ROOT, name, base.clone(dtm), dtm)
 
 
 def _resolve_namespace(program, ns_path: str):

@@ -3331,6 +3331,39 @@ class TestDataTypeResolution:
         assert [(f["data_type"], f["length"]) for f in row] == [
             ("int[2][3]", 24), ("char[2][3][4]", 24)]
 
+    def test_c_spellings(self, daemon, typed):
+        """Sizes for x86-64 ELF.  Fixed-width names stay visible as typedefs."""
+        wanted = [
+            ("unsigned int", "uint", 4), ("long unsigned int", "ulong", 8),
+            ("long long", "longlong", 8), ("unsigned char", "uchar", 1),
+            ("const char *", "char *", 8), ("char *const", "char *", 8),
+            ("uint8_t", "uint8_t", 1), ("int16_t", "int16_t", 2), ("uint32_t", "uint32_t", 4),
+            ("int64_t", "int64_t", 8), ("size_t", "size_t", 8), ("ssize_t", "ssize_t", 8),
+            ("uint8_t *", "uint8_t *", 8), ("const uint32_t[4]", "uint32_t[4]", 16),
+        ]
+        sock, binary = daemon["sock"], typed["name"]
+        fields = [{"type": t, "name": f"f{i}"} for i, (t, _, _) in enumerate(wanted)]
+        for struct in ("CSpellings", "CSpellingsAgain"):   # the typedefs exist by now
+            result = rpc(sock, "create_struct", {
+                "binary": binary, "name": struct, "fields": fields})["result"]
+            assert [(f["data_type"], f["length"]) for f in result["fields"]] == [
+                (name, size) for _, name, size in wanted]
+        by_tag = rpc(sock, "create_struct", {"binary": binary, "name": "ByTag", "fields": [
+            {"type": "struct CSpellings *", "name": "p"},
+            {"type": "const struct CSpellings", "name": "v"}]})["result"]["fields"]
+        assert [f["data_type"] for f in by_tag] == ["CSpellings *", "CSpellings"]
+        assert "Unknown data type" in str(rpc_error(sock, "create_struct", {
+            "binary": binary, "name": "Bad", "fields": [{"type": "short long", "name": "x"}]}))
+
+    @pytest.mark.parametrize("name", ["ptrdiff_t", "wchar_t"])
+    def test_the_programs_own_type_beats_the_standard_one(self, daemon, typed, name):
+        sock, binary = daemon["sock"], typed["name"]
+        rpc(sock, "create_struct", {"binary": binary, "name": name, "fields": [
+            {"type": "int[3]", "name": "odd"}]})
+        user = rpc(sock, "create_struct", {"binary": binary, "name": f"Uses_{name}", "fields": [
+            {"type": name, "name": "d"}]})["result"]["fields"][0]
+        assert (user["data_type"], user["length"]) == (name, 12)
+
     @pytest.mark.parametrize("type_name, encoding", [
         ("unicode", "utf-16-le"), ("unicode32", "utf-32-le")])
     def test_unicode_strings_stop_at_their_terminator(self, daemon, typed, type_name, encoding):

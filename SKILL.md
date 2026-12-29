@@ -274,6 +274,7 @@ and applied via the proper Ghidra API. So you can paste a C prototype directly
 
 Type expressions for `set-data-type`, `retype-variable`, and struct field types:
 - Built-ins: `byte`, `char`, `int`, `uint`, `short`, `long`, `float`, `double`, `void`, `pointer`, `string`, `unicode` (UTF-16), `unicode32`; `long` and pointers take the program's size
+- C spellings: `unsigned int`, `long long`, `unsigned char`, …; `uint8_t`…`int64_t`, `size_t`, `intptr_t`, … (the program's own typedef if it has one). `const`, `volatile` and a leading `struct`/`union`/`enum` are ignored
 - Pointer: `char *`, `void *`, `int **`
 - Array: `char[11]`, `int[4]`, `int[2][3]` (C order)
 - Any type in the program's data type manager by name or path: `MyStruct`, `/POSIX/size_t`

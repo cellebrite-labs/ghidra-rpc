@@ -211,7 +211,7 @@ ghidra-rpc/
     │                              assumed pairs are reported (no Ghidra needed)
     ├── test_tool_helpers.py     — Pure helpers (_normalize_byte_pattern,
     │                              _sanitize_signature, _signature_matches,
-    │                              _format_hexdump), version tracking's program
+    │                              _format_hexdump, C type spellings), version tracking's program
     │                              release/restore, and the argument
     │                              validation write_bytes/assemble/function_diff/decompile_all/
     │                              goto do before resolving a program (no Ghidra needed)
