@@ -459,7 +459,7 @@ uv run ghidra-rpc decompile ls main
     differently.
 
 14. **Ghidra's modal dialogs block the GUI daemon until a human clicks them**
-    (seen on Ghidra 12.0.4, 12.1 and 12.2). Two have been hit:
+    (the first two seen on Ghidra 12.0.4, 12.1 and 12.2). Three have been hit:
     - *"Analyze now?"* — opening an unanalyzed program in a tool shows
       `AutoAnalysisManager.askToAnalyze` on the Swing thread, and every GUI-mode
       call hangs. `GuiContext.load_binary` therefore calls
@@ -472,6 +472,14 @@ uv run ghidra-rpc decompile ls main
       to save (`ToolManagerImpl.saveToolSet`), so `stop` reported "stopped" but
       the process lingered. `GuiContext.close` clears the changed flag on such
       duplicate instances before requesting shutdown.
+    - *"Initializing PyGhidraPlugin failed"* — a CodeBrowser without saved tool
+      settings enables PyGhidraPlugin, whose Python initializer raises when
+      `pyghidra` is too old for the Ghidra install (2.2.1 on 12.x; dialog seen
+      on 12.1, same exception on 12.0.4 and 12.2).
+      `_gui_launcher._guard_pyghidra_plugin` wraps the initializer (by
+      reflection, before `Ghidra.main`) so it logs a warning and only the
+      PyGhidra console is lost. JPype returns the registered `Consumer` as the
+      bare Python function, not an object with `.accept`.
 
     To diagnose a hung GUI daemon, `jcmd <pid> Thread.print` and look at
     `AWT-EventQueue-0`.
