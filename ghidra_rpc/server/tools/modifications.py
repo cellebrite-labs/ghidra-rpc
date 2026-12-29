@@ -490,7 +490,7 @@ def _handle_retype_variable(ctx, args: dict) -> dict:
 
     found_sym = _find_local_symbol(high_func, func, variable_name)
 
-    old_type = str(found_sym.getDataType())
+    old_type = str(found_sym.getDataType().getName())
 
     # ---- Step 2: commit the type change (on Swing EDT in GUI mode) -----------
     def do_update():
@@ -515,9 +515,8 @@ def _handle_retype_variable(ctx, args: dict) -> dict:
         if hf2:
             for sym2 in hf2.getLocalSymbolMap().getSymbols():
                 if str(sym2.getName()) == variable_name:
-                    actual_type = str(sym2.getDataType())
-                    verified = actual_type == str(new_type.getName()) or \
-                               actual_type == str(new_type)
+                    actual_type = str(sym2.getDataType().getName())
+                    verified = actual_type == str(new_type.getName())
                     break
     except Exception:
         pass
@@ -719,7 +718,7 @@ def _handle_batch_edit_variables(ctx, args: dict) -> dict:
             "new_name": new_name,
             "new_dt":   new_dt,
             "old_name": str(sym.getName()),
-            "old_type": str(sym.getDataType()),
+            "old_type": str(sym.getDataType().getName()),
             "storage":  str(sym.getStorage()),
         })
 
@@ -759,7 +758,7 @@ def _handle_batch_edit_variables(ctx, args: dict) -> dict:
             hf2 = result2.getHighFunction()
             if hf2:
                 for sym2 in hf2.getLocalSymbolMap().getSymbols():
-                    verify_map[str(sym2.getName())] = str(sym2.getDataType())
+                    verify_map[str(sym2.getName())] = str(sym2.getDataType().getName())
         except Exception:
             pass
 
@@ -780,9 +779,7 @@ def _handle_batch_edit_variables(ctx, args: dict) -> dict:
         name_ok = expected_name in verify_map
         if item["new_dt"] is not None:
             want = str(item["new_dt"].getName())
-            type_ok = actual_type is not None and (
-                actual_type == want or actual_type == str(item["new_dt"])
-            )
+            type_ok = actual_type == want
             reported_type = actual_type if actual_type is not None else want
         else:
             type_ok = True

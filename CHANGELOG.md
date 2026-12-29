@@ -46,6 +46,8 @@
 
 ### Fixed
 
+- `retype-variable` and `batch-edit-variable` report typedefs and structs by name in
+  `old_type`/`new_type`, not as `typedef uint32_t uint` or a full field listing.
 - `status` no longer blocks for 120 s behind a running command and then
   reports `binaries: null`.
 - A socket timeout now says what the daemon is busy with, instead of only

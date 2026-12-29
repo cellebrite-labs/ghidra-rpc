@@ -3364,6 +3364,35 @@ class TestDataTypeResolution:
             {"type": name, "name": "d"}]})["result"]["fields"][0]
         assert (user["data_type"], user["length"]) == (name, 12)
 
+    @pytest.mark.parametrize("spelling, shown", [
+        ("unsigned int", "uint"), ("uint32_t", "uint32_t")])
+    def test_every_command_takes_c_spellings(self, daemon, typed, spelling, shown):
+        sock, binary, addr = daemon["sock"], typed["name"], _offset(typed["rodata"], 0xf0)
+        rpc(sock, "clear_data_range", {"binary": binary, "start": addr, "end": _offset(addr, 0xf)})
+        applied = rpc(sock, "set_data_type", {
+            "binary": binary, "address": addr, "data_type": spelling})["result"]
+        assert applied["length"] == 4
+
+        struct = f"Mod_{shown}"
+        rpc(sock, "create_struct", {"binary": binary, "name": struct, "fields": [
+            {"type": "int", "name": "a"}]})
+        modified = rpc(sock, "modify_struct", {
+            "binary": binary, "struct_name": struct, "field_name": "a", "new_type": spelling})["result"]
+        assert modified["fields"][0]["data_type"] == shown
+
+        code = rpc(sock, "decompile", {"binary": binary, "func": "sum_array"})["result"]["c_code"]
+        local = next(w for w in ("local_c", "local_10") if w in code)
+        for type_name, expected in ((spelling, shown), ("int", "int")):
+            single = rpc(sock, "retype_variable", {
+                "binary": binary, "func": "sum_array", "variable": local,
+                "data_type": type_name})["result"]
+            assert (single["new_type"], single["verified"]) == (expected, True)
+            batch = rpc(sock, "batch_edit_variables", {
+                "binary": binary, "func": "sum_array",
+                "operations": [{"variable": local, "data_type": type_name}]})["result"]["results"][0]
+            assert (batch["old_type"], batch["new_type"], batch["verified"]) == (
+                expected, expected, True)
+
     @pytest.mark.parametrize("type_name, encoding", [
         ("unicode", "utf-16-le"), ("unicode32", "utf-32-le")])
     def test_unicode_strings_stop_at_their_terminator(self, daemon, typed, type_name, encoding):
