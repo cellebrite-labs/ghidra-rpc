@@ -271,3 +271,63 @@ class TestResolveAddress:
         st.getSymbols.return_value = []
         st.getAllSymbols.return_value = [_symbol("G_Config", label_addr)]
         assert _resolve(pi, "g_config") is label_addr
+
+
+def _qualified(make, full, *args):
+    """A fake function or symbol whose getName(True) is *full*."""
+    fake = make(full.split("::")[-1], *args)
+    fake.getName.side_effect = lambda q=False: full if q else full.split("::")[-1]
+    return fake
+
+
+class TestQualifiedNames:
+    """`symbols` prints namespace-qualified names; every target accepts them."""
+
+    def _functions(self, *names):
+        return [_qualified(_func, name) for name in names]
+
+    def _with_labels(self, pi, *symbols):
+        """Serve *symbols* the way SymbolTable does: indexed by the last part."""
+        st = pi.program.getSymbolTable.return_value
+        st.getSymbols.side_effect = lambda leaf: [s for s in symbols if s.getName() == leaf]
+        st.getAllSymbols.return_value = list(symbols)
+        return pi
+
+    def test_function_by_its_whole_name(self):
+        conn, file = self._functions("Net::Conn::open", "Net::File::open")
+        for find in (_find, lambda pi, name: _resolve(pi, name)):
+            pi = _pi([conn, file])
+            found = find(pi, "net::conn::OPEN")
+            assert found in (conn, conn.getEntryPoint.return_value)
+
+    def test_leading_namespaces_can_be_left_out(self):
+        conn, other = self._functions("Net::Conn::open", "Net::Conn::openAll")
+        assert _find(_pi([conn, other]), "Conn::open") is conn
+
+    def test_a_whole_name_beats_the_end_of_another(self):
+        nested, top = self._functions("Net::Conn::open", "Conn::open")
+        assert _find(_pi([nested, top]), "Conn::open") is top
+
+    def test_part_of_a_namespace_name_is_not_enough(self):
+        """"n::open" must not count as the end of "Net::Conn::open"."""
+        conn, plain = self._functions("Net::Conn::open", "n::open")
+        assert _find(_pi([conn, plain]), "n::open") is plain
+
+    def test_ambiguity_error_shows_names_that_can_be_passed_back(self):
+        pi = _pi(self._functions("Net::Conn::open", "Net::File::open"))
+        with pytest.raises(ValueError, match=r"Net::Conn::open @ 0x.*Net::File::open @ 0x"):
+            _find(pi, "open")
+
+    def test_label(self):
+        a, b = MagicMock(), MagicMock()
+        pi = self._with_labels(_pi([]), _qualified(_symbol, "Foo::vftable", a),
+                               _qualified(_symbol, "Bar::vftable", b))
+        assert _resolve(pi, "Bar::vftable") is b
+        assert _resolve(pi, "bar::VFTABLE") is b   # index miss: scans every symbol
+
+    def test_label_whose_own_name_contains_a_separator(self):
+        addr = MagicMock()
+        sym = _symbol("get<a::b>", addr)
+        sym.getName.side_effect = lambda q=False: "ns::get<a::b>" if q else "get<a::b>"
+        pi = self._with_labels(_pi([]), sym)
+        assert _resolve(pi, "ns::get<a::b>") is addr

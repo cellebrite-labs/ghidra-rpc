@@ -66,10 +66,11 @@ ghidra-rpc symbols app.apk onCreate
 ```
 
 **Method names are often ambiguous** across classes (`onCreate`, `asInterface`,
-`<init>`, …). When `decompile <name>` reports an ambiguous match, use the
-address it lists, or first find the class-qualified symbol:
+`<init>`, …). Qualify them with the class (leading packages can be left out). For
+overloads, which share a qualified name, use one of the addresses the error lists:
 
 ```bash
+ghidra-rpc decompile app.apk MainActivity::onCreate
 ghidra-rpc decompile app.apk 0x5005c5bc       # decompile by address
 ```
 

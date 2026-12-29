@@ -166,8 +166,10 @@ Commands sent meanwhile wait for the load to finish; if one gives up first, its
 | `ghidra-rpc pcode <binary> <func> [--high] [--timeout SECS] [--limit N]` | Get P-code (Ghidra IR); raw or high SSA form (--high) | `{name, address, mode, ops:[{address,seq,opcode,output,inputs}], count, truncated}` |
 | `ghidra-rpc search-decompiled <binary> <regex> [--class NAME] [--case-sensitive] [--limit N] [--max-scan N] [--address-min ADDR] [--address-max ADDR] [--timeout SECS] [--socket-timeout SECS]` | Regex-search decompiled C across many functions in one call (skips one-RPC-per-function `decompile`+grep loops) | `{matches:[{function,address,matching_lines:[{line,text}]}], count, functions_searched, functions_total, truncated, scanned_range:{min,max}, next_unscanned_address}` |
 
-`<func>` can be a function name or hex address (e.g., `main` or `0x401000`). If the name
-is ambiguous, the error message lists matches so you can use the address instead.
+`<func>` can be a function name or hex address (e.g., `main` or `0x401000`). Names may be
+namespace-qualified, as `symbols` prints them (`Net::Conn::open`); leading namespaces can be
+left out (`Conn::open`). If the name is ambiguous, the error lists the matches with
+their qualified names and addresses; pass one of those instead.
 
 **Addresses.** Every address in command output is `0x`-prefixed (`0x00101139`;
 non-default spaces keep their qualifier: `EXTERNAL:0x00000001`, overlays `ov1::0x00001000`;

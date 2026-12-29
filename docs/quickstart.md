@@ -94,8 +94,8 @@ restarts.
 
 - **Binary names are flexible**: You can use the full key (`/ls-a1b2c3`), just the name
   part (`ls-a1b2c3`), or even a substring if it's unambiguous (`ls`).
-- **Function targets are flexible**: Use function name (`main`), hex address (`0x401000`),
-  or partial name if unambiguous.
+- **Function targets are flexible**: Use function name (`main`, `Net::Conn::open`), hex
+  address (`0x401000`), or partial name if unambiguous.
 - **Auto-restart**: If the daemon crashes, commands will try to restart it automatically
   from the saved session. If that fails, you'll get a clear error message.
 - **Write verification**: Most single-item edits (rename, set-comment, set-signature,

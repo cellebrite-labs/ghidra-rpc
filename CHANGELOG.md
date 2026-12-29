@@ -37,6 +37,8 @@
 - **Breaking:** these are now errors: `assemble` starting inside an instruction,
   `set-equate` with a value the operand doesn't contain, `modify-enum --remove`
   of a missing entry, `find-bytes` with an odd number of digits.
+- Functions and labels can be given by qualified name, as `symbols` prints them
+  (`Net::Conn::open`, or just `Conn::open`). Ambiguity errors list qualified names.
 - Type names accept C spellings: `unsigned int`, `long long`, `uint8_t`, `size_t`,
   `const char *`, `struct Foo`.
 - `assemble` returns a `warning` when it leaves part of an old instruction

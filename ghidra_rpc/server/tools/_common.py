@@ -247,23 +247,38 @@ def _find_function(pi, name_or_address: str):
 def _function_candidates(pi, name: str) -> tuple[list, list]:
     """One pass over the functions: those named exactly *name*, and those whose
     name contains it (case-insensitive).  Bare hex never partial-matches an
-    auto-generated (DEFAULT-source) name."""
+    auto-generated (DEFAULT-source) name.
+
+    A *name* with ``::`` is compared with the namespace-qualified names.  Its
+    leading namespaces may be left out: ``Conn::open`` counts as exact for
+    ``Net::Conn::open`` unless some function's whole name is ``Conn::open``.
+    """
     from ghidra.program.model.symbol import SourceType
 
     name_lower = name.lower()
+    qualified = "::" in name
     bare_hex = bool(re.fullmatch(r"[0-9a-f]+", name_lower))
     exact_matches = []
+    suffix_matches = []
     partial_matches = []
 
     for func in pi.program.getFunctionManager().getFunctions(True):
-        func_name = str(func.getName())
-        if func_name.lower() == name_lower:
+        func_name = str(func.getName(qualified)).lower()
+        if func_name == name_lower:
             exact_matches.append(func)
-        elif name_lower in func_name.lower():
+        elif qualified and func_name.endswith("::" + name_lower):
+            suffix_matches.append(func)
+        elif name_lower in func_name:
             if bare_hex and func.getSymbol().getSource() == SourceType.DEFAULT:
                 continue
             partial_matches.append(func)
-    return exact_matches, partial_matches
+    return exact_matches or suffix_matches, partial_matches
+
+
+def _name_at(named, address) -> str:
+    """``Name::space::name @ 0x...`` for an ambiguity error; both parts can be
+    passed back as a target."""
+    return f"{named.getName(True)} @ {_fmt_address(address)}"
 
 
 def _pick_function(name: str, exact_matches: list, partial_matches: list):
@@ -272,7 +287,7 @@ def _pick_function(name: str, exact_matches: list, partial_matches: list):
     if len(exact_matches) == 1:
         return exact_matches[0]
     elif len(exact_matches) > 1:
-        suggestions = [f"{f.getName()} @ {_fmt_address(f.getEntryPoint())}" for f in exact_matches]
+        suggestions = [_name_at(f, f.getEntryPoint()) for f in exact_matches]
         raise ValueError(
             f"Ambiguous function name '{name}'. Matches: {suggestions}"
         )
@@ -280,7 +295,7 @@ def _pick_function(name: str, exact_matches: list, partial_matches: list):
     if len(partial_matches) == 1:
         return partial_matches[0]
     elif len(partial_matches) > 1:
-        suggestions = [f"{f.getName()} @ {_fmt_address(f.getEntryPoint())}" for f in partial_matches[:10]]
+        suggestions = [_name_at(f, f.getEntryPoint()) for f in partial_matches[:10]]
         raise ValueError(
             f"Ambiguous function name '{name}'. Partial matches: {suggestions}"
         )
@@ -291,7 +306,8 @@ def _pick_function(name: str, exact_matches: list, partial_matches: list):
 def _resolve_address(pi, target: str):
     """Resolve a target to a Ghidra Address: a 0x address as-is, else the
     entry of a function with exactly that name, else a symbol (label) with
-    exactly that name, else a function whose name contains it.
+    exactly that name, else a function whose name contains it.  Names may be
+    namespace-qualified (see ``_function_candidates``).
 
     An address is used exactly (not snapped to its containing function).
     If nothing matches, the function lookup's error is raised, so an
@@ -330,18 +346,38 @@ def _resolve_address(pi, target: str):
     return _pick_function(target, exact, partial).getEntryPoint()
 
 
-def _symbols_named(symbol_table, name: str):
-    """Yield the symbols named *name*: from the (case-sensitive) name index,
-    or only if it has none, a case-insensitive scan of every symbol."""
-    found = False
-    for sym in symbol_table.getSymbols(name):
-        found = True
-        yield sym
+def _symbols_named(symbol_table, name: str) -> list:
+    """The symbols named *name*: from the (case-sensitive) name index, or only
+    if it has none, by a case-insensitive scan of every symbol.
+
+    A *name* with ``::`` matches qualified names, as in ``_function_candidates``.
+    """
+    # The index holds names without their namespace.  Any "::" can be where
+    # the namespace ends, since "::" can also be part of a name (a<b::c>).
+    parts = name.split("::")
+    found = []
+    for i in range(len(parts)):
+        for sym in symbol_table.getSymbols("::".join(parts[i:])):
+            if i == 0 or _is_qualified_as(sym, name):
+                found.append(sym)
     if not found:
         name_lower = name.lower()
         for sym in symbol_table.getAllSymbols(False):
-            if str(sym.getName()).lower() == name_lower:
-                yield sym
+            if str(sym.getName()).lower() == name_lower or (
+                    len(parts) > 1 and _is_qualified_as(sym, name, ignore_case=True)):
+                found.append(sym)
+    if len(parts) > 1:
+        whole = [sym for sym in found if str(sym.getName(True)).lower() == name.lower()]
+        return whole or found
+    return found
+
+
+def _is_qualified_as(sym, name: str, ignore_case: bool = False) -> bool:
+    """True if *name* is *sym*'s qualified name, or the end of it."""
+    full = str(sym.getName(True))
+    if ignore_case:
+        full, name = full.lower(), name.lower()
+    return f"::{full}".endswith(f"::{name}")
 
 
 def _one_function_family(funcs) -> bool:

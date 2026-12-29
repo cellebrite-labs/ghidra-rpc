@@ -99,7 +99,8 @@ ghidra-rpc/
 │           ├── _common.py      — shared helpers, no handlers: ghidra_transaction,
 │           │                     _maybe_swing, _commit (swing + invalidate + save),
 │           │                     _decompile / _decompile_high, _find_function,
-│           │                     _resolve_address, _resolve_data_type,
+│           │                     _resolve_address (both take ::-qualified names),
+│           │                     _resolve_data_type,
 │           │                     _resolve_namespace, _comment_types; undefined-code
 │           │                     helpers _no_code_warning, _define_code,
 │           │                     _fixup_function_bodies, _non_executable_block,
@@ -202,7 +203,8 @@ ghidra-rpc/
     │                              refresh_programs replacing closed program handles and not
     │                              stacking consumers (gotcha 15), against fake tools/files
     ├── test_address_format.py   — _fmt_address / _looks_like_address and _find_function's
-    │                              address vs. bare-hex handling, with fakes (no Ghidra needed)
+    │                              address vs. bare-hex handling and qualified names,
+    │                              with fakes (no Ghidra needed)
     ├── test_gui_modal_dialogs.py — GUI mode never blocks on a Ghidra modal: load_binary flags
     │                              the program not to ask "Analyze now?", close() clears the
     │                              duplicate-CodeBrowser "Save Tool Changes?" (fakes; gotcha 14)
@@ -330,7 +332,7 @@ it requires a `DataTypeQueryService` that is only available in GUI mode.
 
 `_find_function(pi, target)` in `tools/_common.py`:
 - Hex addresses: `0x401000` → `getFunctionAt` / `getFunctionContaining`
-- Exact name match (case-insensitive)
+- Exact name match (case-insensitive); with `::`, against the qualified name or its end
 - Partial name match (if unambiguous)
 - Clear errors for ambiguous or not-found
 

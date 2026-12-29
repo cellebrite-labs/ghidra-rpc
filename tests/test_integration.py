@@ -3513,6 +3513,38 @@ class TestOrReplaceKeepsUses:
         assert cramped in result["warning"] and roomy not in result["warning"]
 
 
+# ── looking things up by name ────────────────────────────────────────────────
+
+@pytest.fixture(scope="module")
+def named(daemon, tmp_path_factory):
+    """A copy of testapp with namespaces."""
+    copy = _load_copy(daemon, tmp_path_factory, "gapnames_bin")
+    sock, binary = daemon["sock"], copy["name"]
+    for ns, parent in (("Net", ""), ("Conn", "Net"), ("File", "Net")):
+        rpc(sock, "create_namespace", {"binary": binary, "name": ns, "parent": parent})
+    for func, ns in (("stack_push", "Net::Conn"), ("stack_pop", "Net::File")):
+        rpc(sock, "rename_function", {
+            "binary": binary, "target": func, "new_name": "open", "namespace": ns})
+    return copy
+
+
+class TestNameLookup:
+    def test_qualified_function_names(self, daemon, named):
+        sock, binary = daemon["sock"], named["name"]
+        for name in ("Net::Conn::open", "Conn::open", "net::conn::open"):
+            result = rpc(sock, "decompile", {"binary": binary, "func": name})["result"]
+            assert result["address"] == named["funcs"]["stack_push"]
+        by_name = rpc(sock, "xrefs_to", {"binary": binary, "target": "Net::File::open"})["result"]
+        by_addr = rpc(sock, "xrefs_to", {
+            "binary": binary, "target": named["funcs"]["stack_pop"]})["result"]
+        assert by_name == by_addr and by_name["count"]
+
+    def test_ambiguous_function_lists_qualified_names(self, daemon, named):
+        exc = rpc_error(daemon["sock"], "decompile", {"binary": named["name"], "func": "open"})
+        assert f"Net::Conn::open @ {named['funcs']['stack_push']}" in str(exc)
+        assert f"Net::File::open @ {named['funcs']['stack_pop']}" in str(exc)
+
+
 # ── symbols and batch edits ───────────────────────────────────────────────────
 
 class TestSymbolsAndBatchEdits:

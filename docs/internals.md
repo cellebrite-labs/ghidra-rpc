@@ -114,6 +114,9 @@ than falling through to name matching. Bare hex stays a name query, but never
 partial-matches `SourceType.DEFAULT` names (`FUN_...`): otherwise `1139` would
 silently resolve to whichever auto-named function contains those digits.
 
+A name with `::` is compared with `getName(True)`; the symbol index only holds the part
+after the namespace, so `_symbols_named()` looks that part up and filters.
+
 New handlers must emit addresses with `_fmt_address()`, never `str(addr)`.
 
 ## Analysis Control (`load`, `analyze`, `--analysis-timeout`)
