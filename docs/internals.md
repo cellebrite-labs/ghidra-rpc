@@ -148,7 +148,8 @@ cancelling disabled) and waits up to 120 s for the current analyzer to stop befo
 carrying on; returns `False`. In a GUI tool the monitor only ends the wait in
 `analyzeChanges` (`waitForAnalysis`), so it also calls `cancelQueuedTasks()` to drop
 the tool's queued analysis tasks (the running one finishes on its own). Only a completed whole-program run sets Ghidra's analyzed
-flag, so partially analyzed programs stay marked unanalyzed.
+flag, so partially analyzed programs stay marked unanalyzed. The tool's background task
+does not set the flag itself, so GUI mode does it too (`GuiContext.analyze_program`).
 
 Analyzers write only inside a transaction. Right after import, GhidraProject holds one
 open (see `_take_ownership`); in a GUI tool, analysis runs as the tool's background task

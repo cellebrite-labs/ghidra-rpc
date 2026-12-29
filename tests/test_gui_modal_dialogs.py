@@ -21,6 +21,7 @@ import types
 
 import pytest
 
+from ghidra_rpc.server import context
 from ghidra_rpc.server.context import (
     GuiContext,
     _clear_duplicate_tool_changes,
@@ -62,8 +63,10 @@ class TestSuppressAnalyzePrompt:
         _suppress_analyze_prompt(object())  # must not raise
 
 
-class TestLoadBinaryOrdering:
-    def test_prompt_suppressed_before_save_and_tool_launch(self, monkeypatch, tmp_path):
+class TestLoadBinary:
+    @pytest.fixture
+    def load(self, monkeypatch, tmp_path):
+        """load(**kwargs) -> (ctx, key, events, program), on a fake import."""
         events = []
         program = object()
 
@@ -117,17 +120,40 @@ class TestLoadBinaryOrdering:
 
         def fake_refresh():
             # Pretend CodeBrowser opened the program so load_binary stops waiting.
-            ctx.programs[expected_key] = types.SimpleNamespace(analysis_complete=False)
+            ctx.programs[expected_key] = types.SimpleNamespace(
+                analysis_complete=False, program="program",
+                decompiler_pool=types.SimpleNamespace(invalidate_all=lambda: None))
 
         ctx.refresh_programs = fake_refresh
         from ghidra_rpc.server.context import _gen_unique_bin_name
 
         expected_key = f"/{_gen_unique_bin_name(binary)}"
 
-        key = ctx.load_binary(str(binary), analyze=False)
+        def load(**kwargs):
+            key = ctx.load_binary(str(binary), **kwargs)
+            assert key == expected_key
+            return ctx, key, events, program
 
-        assert key == expected_key
+        ctx.run_on_swing = lambda fn, *args: fn(*args)
+        ctx.save_program = lambda pi: events.append("save-program")
+        return load
+
+    def test_prompt_suppressed_before_save_and_tool_launch(self, load):
+        _, _, events, program = load(analyze=False)
         assert events == [("mark", program), "save", "close", "launch"]
+
+    @pytest.mark.parametrize("completed", [True, False])
+    def test_analysis_results_are_saved(self, load, monkeypatch, completed):
+        """Also when a timeout cut analysis short; only a complete run marks
+        the program analyzed."""
+        seen = []
+        monkeypatch.setattr(context, "_run_analysis",
+                            lambda program, **kw: seen.append(kw) or completed)
+        monkeypatch.setattr(context, "_mark_analyzed", lambda program: seen.append("mark-analyzed"))
+        ctx, key, events, _ = load(analysis_timeout=5)
+        assert seen == [{"timeout": 5, "restrict": None}] + ["mark-analyzed"] * completed
+        assert ctx.programs[key].analysis_complete is completed
+        assert events[-2:] == ["launch", "save-program"]
 
 
 class _FakeTool:

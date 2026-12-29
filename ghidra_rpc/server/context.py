@@ -926,9 +926,7 @@ class GuiContext:
             with self._programs_lock:
                 pi = self.programs.get(expected_key)
             if pi is not None:
-                completed = _run_analysis(pi.program, timeout=analysis_timeout)
-                with self._programs_lock:
-                    self.programs[expected_key].analysis_complete = completed
+                self.analyze_program(pi, timeout=analysis_timeout)
 
         return expected_key
 
@@ -942,6 +940,8 @@ class GuiContext:
         """
         completed = _run_analysis(pi.program, timeout=timeout, restrict=restrict)
         if completed and restrict is None:
+            # The tool's background analysis doesn't set the flag itself.
+            self.run_on_swing(_mark_analyzed, pi.program)
             pi.analysis_complete = True
         pi.decompiler_pool.invalidate_all()
         activity.update_progress(stage="saving")

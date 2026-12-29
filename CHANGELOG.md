@@ -84,6 +84,7 @@
 - `find-bytes` reported `truncated: true` when the matches exactly filled the limit.
 - `version-track` and `match-function` leaked a reference to both programs on every
   run, so they were never closed.
+- GUI `load` saves the program after analysis and marks it analyzed.
 - An instance registry that cannot be written (`~/.local/state/ghidra-rpc` by default)
   no longer stops the daemon from starting.
 - `modify-struct --field-offset` and the `set-processor-context` value accept hex.

@@ -208,7 +208,8 @@ ghidra-rpc/
     │                              address vs. bare-hex handling, qualified names and
     │                              duplicate labels, with fakes (no Ghidra needed)
     ├── test_gui_modal_dialogs.py — GUI mode never blocks on a Ghidra modal: load_binary flags
-    │                              the program not to ask "Analyze now?", close() clears the
+    │                              the program not to ask "Analyze now?" (and saves after
+    │                              analysis), close() clears the
     │                              duplicate-CodeBrowser "Save Tool Changes?" (fakes; gotcha 14)
     ├── test_function_diff.py    — tools/_diff.py: real changes survive the name
     │                              translation, renumbering and relocation don't show,
