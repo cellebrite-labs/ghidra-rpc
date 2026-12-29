@@ -25,19 +25,34 @@ Developed by Guy Rutenberg at **[Cellebrite Labs](https://github.com/cellebrite-
 
 ## Quick Start
 
+Prerequisites: Ghidra 12.0+, the JDK it needs (21+ for 12.0/12.1, 25+ for 12.2),
+Python 3.11+, git and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+
 ```bash
-# Prerequisites: Ghidra 11.2+, the JDK it needs (21 for 12.0/12.1, 25 for 12.2), Python 3.11+, uv
-export GHIDRA_INSTALL_DIR=/opt/ghidra_12.0
-uv tool install /path/to/ghidra-rpc
+export GHIDRA_INSTALL_DIR=/opt/ghidra_12.2_PUBLIC   # add to your shell profile
 ```
 
-Once installed, tell your AI assistant to start a session:
+Install the skill for your assistant:
+
+```bash
+# Claude Code
+git clone https://github.com/cellebrite-labs/ghidra-rpc ~/.claude/skills/ghidra-rpc
+
+# pi
+pi install git:github.com/cellebrite-labs/ghidra-rpc
+```
+
+For other assistants, clone the repository and point the assistant at its `SKILL.md`.
+
+Then ask for what you need:
 
 > *"Load /usr/bin/ls into Ghidra and find any unsafe string operations."*
 
-For manual use or debugging:
+For manual use or debugging, install the CLI on your PATH:
 
 ```bash
+uv tool install git+https://github.com/cellebrite-labs/ghidra-rpc
+
 # Start the daemon (use --detach for background)
 ghidra-rpc start --project /tmp/work.gpr --headless
 
@@ -58,7 +73,7 @@ export GHIDRA_RPC_PROJECT=/tmp/work.gpr
 ghidra-rpc list-binaries   # attach to the existing session
 ```
 
-See [docs/install.md](docs/install.md) for prerequisites and
+See [docs/install.md](docs/install.md) for Windows, updating and development installs, and
 [docs/quickstart.md](docs/quickstart.md) for a full walkthrough.
 
 ## How It Works

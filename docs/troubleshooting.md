@@ -6,7 +6,7 @@
 
 **Fix**: Set the environment variable to your Ghidra installation:
 ```bash
-export GHIDRA_INSTALL_DIR=/opt/ghidra_11.3
+export GHIDRA_INSTALL_DIR=/opt/ghidra_12.2_PUBLIC
 ```
 This must be set in the terminal where the daemon runs.
 
@@ -44,12 +44,8 @@ daemon attempts to re-exec into framework Python automatically, but this can fai
 - You're using a non-standard Python install
 - The framework Python path doesn't exist
 
-**Fix**: Try running with the system Python or a framework-aware install:
-```bash
-/usr/bin/python3 -m ghidra_rpc.cli start --project /tmp/project.gpr
-```
-
-Or use headless mode, which doesn't need framework Python:
+**Fix**: Reinstall ghidra-rpc on a framework build of Python, or use headless mode, which
+doesn't need one:
 ```bash
 ghidra-rpc start --project /tmp/project.gpr --headless
 ```

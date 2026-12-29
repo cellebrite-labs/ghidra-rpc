@@ -19,7 +19,7 @@ ghidra-rpc/
 ├── CHANGELOG.md          — Notable changes per release (Keep a Changelog format)
 │
 ├── docs/                 — Extended documentation (loaded on demand from SKILL.md)
-│   ├── install.md        — Prerequisites, installation, GHIDRA_INSTALL_DIR setup
+│   ├── install.md        — Prerequisites, installing the skill / the CLI, updating
 │   ├── quickstart.md     — First-session walkthrough
 │   ├── troubleshooting.md — Common failure modes and fixes
 │   ├── internals.md      — Implementation details: session persistence, known gotchas,
@@ -354,9 +354,9 @@ The check `if hasattr(ctx, "run_on_swing")` distinguishes modes.
 
 ### Setup
 ```bash
-cd /path/to/ghidra-rpc
+git clone https://github.com/cellebrite-labs/ghidra-rpc && cd ghidra-rpc
 export GHIDRA_INSTALL_DIR=/path/to/ghidra
-uv venv && uv pip install -e .
+uv sync   # editable install plus the dev dependencies (pytest)
 ```
 
 ### Running Tests (no Ghidra needed)

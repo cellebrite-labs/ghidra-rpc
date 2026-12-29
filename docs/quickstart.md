@@ -1,6 +1,8 @@
 # Quick Start
 
-This guide walks you through a first session with ghidra-rpc.
+This guide walks you through a first session with ghidra-rpc. It assumes `ghidra-rpc` is
+on your PATH and `GHIDRA_INSTALL_DIR` is set (see [install.md](install.md)). To run from a
+checkout instead, `cd` into it and prefix each command with `uv run`.
 
 ## 1. Start the Daemon
 

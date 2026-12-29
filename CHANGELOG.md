@@ -90,7 +90,9 @@
 - Foreground GUI start on macOS relaunched with arguments the daemon rejected.
 - `modify-struct --field-offset` and the `set-processor-context` value accept hex.
 - SKILL.md's ARM Thumb recovery workflow now includes the re-disassembly step.
-- Docs and `--help`: corrected the Ghidra and Java minimums, output shapes, default
+- Install docs: install from the GitHub repository, with separate steps for the skill and
+  the CLI; the Ghidra minimum is 12.0, which current PyGhidra requires.
+- Docs and `--help`: corrected the Java minimums, output shapes, default
   limits, and the `delete-function`, `write-bytes`, `list-labels`, `pcode --high` and
   `set-processor-context` descriptions.
 

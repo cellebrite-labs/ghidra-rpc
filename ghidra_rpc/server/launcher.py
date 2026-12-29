@@ -19,7 +19,7 @@ def _validate_ghidra_install() -> str:
         raise RuntimeError(
             "GHIDRA_INSTALL_DIR environment variable is not set.\n"
             "Set it to your Ghidra installation directory, e.g.:\n"
-            "  export GHIDRA_INSTALL_DIR=/opt/ghidra_11.3\n"
+            "  export GHIDRA_INSTALL_DIR=/opt/ghidra_12.2_PUBLIC\n"
             "See docs/install.md for details."
         )
     ghidra_path = Path(ghidra_dir)
