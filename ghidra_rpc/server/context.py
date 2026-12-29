@@ -2,6 +2,8 @@
 
 A context wraps the Ghidra project and provides methods for loading binaries,
 looking up programs, and running operations in the correct thread context.
+
+Parts are adapted from pyghidra-mcp (Apache-2.0); see NOTICE.
 """
 
 from __future__ import annotations

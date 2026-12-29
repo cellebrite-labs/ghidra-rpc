@@ -3,6 +3,7 @@
   "version": "0.3.0",
   "description": "Reverse engineering assistant powered by Ghidra — CLI daemon exposing decompilation, cross-references, and binary analysis over a local socket",
   "author": "Guy Rutenberg, Cellebrite Labs",
+  "license": "Apache-2.0",
   "keywords": ["pi-package"],
   "pi": {
     "skills": ["./SKILL.md"]

@@ -23,6 +23,7 @@
 
 ### Changed
 
+- The license is Apache-2.0, like Ghidra's; it was MIT. Added `LICENSE` and `NOTICE`.
 - **Breaking:** `create-function` disassembles undefined bytes at the entry
   point first; it fails on bytes that don't decode or sit in a non-executable
   block instead of creating a one-byte function.

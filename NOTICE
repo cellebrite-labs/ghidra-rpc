@@ -1,0 +1,6 @@
+ghidra-rpc
+Copyright 2026 Guy Rutenberg, Cellebrite Labs
+
+Parts of ghidra_rpc/server/ (mainly _gui_launcher.py, launcher.py and context.py)
+are adapted from pyghidra-mcp (https://github.com/clearbluejar/pyghidra-mcp),
+licensed under the Apache License, Version 2.0, and have been modified.

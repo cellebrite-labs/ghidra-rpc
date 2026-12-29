@@ -135,4 +135,5 @@ disappeared (e.g. after a crash).
 
 ## License
 
-MIT
+[Apache-2.0](LICENSE), like Ghidra itself. Parts of the daemon are adapted from
+[pyghidra-mcp](https://github.com/clearbluejar/pyghidra-mcp); see [NOTICE](NOTICE).

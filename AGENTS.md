@@ -17,6 +17,8 @@ ghidra-rpc/
 ├── pyproject.toml        — Python package config (entry points, deps)
 ├── README.md             — Human-facing overview
 ├── CHANGELOG.md          — Notable changes per release (Keep a Changelog format)
+├── LICENSE               — Apache-2.0
+├── NOTICE                — Copyright, and credit for code adapted from pyghidra-mcp
 │
 ├── docs/                 — Extended documentation (loaded on demand from SKILL.md)
 │   ├── install.md        — Prerequisites, installing the skill / the CLI, updating
